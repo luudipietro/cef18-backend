@@ -1,0 +1,21 @@
+# Base de datos de desarrollo y de pruebas (PostgreSQL 16).
+# Credenciales solo para desarrollo local.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cef18-db
+    environment:
+      POSTGRES_USER: cef18
+      POSTGRES_PASSWORD: cef18_dev
+      POSTGRES_DB: cef18
+    ports:
+      - "5433:5432"
+    volumes:
+      - cef18_pgdata:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cef18"]
+      interval: 3s
+      retries: 20
+volumes:
+  cef18_pgdata:
