@@ -62,4 +62,10 @@ uv run pytest
   descuento) es la base para la liquidación a profesores.
 - Anulación de cargos pendientes (secretario o administrador) con motivo, fecha y responsable; nunca se
   borran.
+- Alta con ingreso en un mes anterior → cuotas desde ese mes hasta el actual. Una cuota anulada puede volver a
+  generarse.
+- Anulación de cobros registrados por error (con motivo): los cargos vuelven a quedar pendientes.
+- Cambio de modalidad del seguro (único / cuotas) mientras no tenga pagos.
+- Gestión de usuarios (solo administrador): alta, edición de datos y rol, activar / desactivar y restablecer
+  contraseña. No se puede desactivar ni quitar el rol al último administrador activo, ni a uno mismo.
 - Roles: secretario (cobra, da altas y anula), encargado de pagos (consulta, sin cobrar) y administrador.

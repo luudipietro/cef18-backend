@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.dominio import ModalidadSeguro
+from app.dominio import ModalidadSeguro, Rol
 
 
 class DatosSocio(BaseModel):
@@ -64,3 +64,35 @@ class CobroIn(BaseModel):
     lineas: list[LineaCobroIn] = Field(min_length=1)
     pagos: list[PagoIn] = Field(min_length=1)
     observaciones: str | None = None
+
+
+class UsuarioCrear(BaseModel):
+    dni: str = Field(min_length=6, max_length=15)
+    nombre: str = Field(min_length=1, max_length=80)
+    apellido: str = Field(min_length=1, max_length=80)
+    username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    password: str = Field(min_length=8, max_length=72)
+    rol: Rol
+
+    @field_validator("dni")
+    @classmethod
+    def dni_numerico(cls, v: str) -> str:
+        v = v.replace(".", "").strip()
+        if not v.isdigit():
+            raise ValueError("El DNI debe contener solo números")
+        return v
+
+    @field_validator("username")
+    @classmethod
+    def minusculas(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class UsuarioActualizar(BaseModel):
+    nombre: str = Field(min_length=1, max_length=80)
+    apellido: str = Field(min_length=1, max_length=80)
+    rol: Rol
+
+
+class PasswordIn(BaseModel):
+    password: str = Field(min_length=8, max_length=72)
