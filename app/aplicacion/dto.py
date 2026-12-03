@@ -41,7 +41,8 @@ class SocioCrear(DatosSocio):
 
 
 class SocioActualizar(DatosSocio):
-    pass
+    # Si se informa y cambia, se rehacen los cargos del seguro (solo si todavía no tiene pagos)
+    modalidad_seguro: ModalidadSeguro | None = None
 
 
 class LineaCobroIn(BaseModel):

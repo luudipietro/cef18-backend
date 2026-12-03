@@ -35,6 +35,10 @@ class ComprobanteOut(BaseModel):
     pagos: list[PagoComprobante]
     total: Dinero
     total_en_letras: str
+    estado: str
+    motivo_anulacion: str | None
+    fecha_anulacion: datetime | None
+    anulado_por: str | None
 
 
 class GenerarMensualIn(BaseModel):

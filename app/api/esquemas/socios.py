@@ -41,6 +41,8 @@ class SocioResumen(BaseModel):
     activo: bool
     deuda: Dinero
     temporada: str  # 12 letras: P pagado, D debe, A anulado, F a generar
+    seguro_pagadas: int  # cargos del seguro pagados
+    seguro_cuotas: int   # cargos del seguro vigentes (1 = pago único, 2 = en cuotas)
 
 
 class CargoOut(Esquema):
@@ -60,6 +62,8 @@ class CobroResumen(BaseModel):
     id: int
     fecha_hora: datetime
     monto_total: Dinero
+    conceptos: str
+    estado: str
     usuario: str
 
 
@@ -68,6 +72,8 @@ class EstadoCuentaOut(BaseModel):
     anio: int
     temporada: str
     deuda: Dinero
+    seguro_pagadas: int
+    seguro_cuotas: int
     pendientes: list[CargoOut]
     cargos: list[CargoOut]
     cobros: list[CobroResumen]

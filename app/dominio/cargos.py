@@ -3,7 +3,7 @@ import enum
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.dominio.base import Base, Dinero
@@ -18,8 +18,10 @@ class EstadoCargo(str, enum.Enum):
 
 class Cargo(Base):
     __tablename__ = "cargo"
-    # Una sola cuota por socio y período (los NULL de periodo no colisionan en PostgreSQL)
-    __table_args__ = (UniqueConstraint("socio_id", "producto_id", "periodo", name="uq_cargo_periodo"),)
+    # Una sola cuota VIGENTE por socio y período: si se anula, el período puede volver a generarse.
+    # (Los NULL de periodo —el seguro— no colisionan en PostgreSQL.)
+    __table_args__ = (Index("uq_cuota_vigente", "socio_id", "producto_id", "periodo", unique=True,
+                            postgresql_where=text("estado <> 'ANULADO'")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     socio_id: Mapped[int] = mapped_column(ForeignKey("socio.id"), index=True)
@@ -39,8 +41,8 @@ class Cargo(Base):
 
     @property
     def monto_aplicado(self) -> Decimal:
-        """Suma de lo que los cobros cubrieron de esta deuda (monto nominal)."""
-        return sum((a.monto_nominal for a in self.aplicaciones), Decimal(0))
+        """Suma de lo que los cobros vigentes cubrieron de esta deuda (monto nominal)."""
+        return sum((a.monto_nominal for a in self.aplicaciones if a.cobro.estado.value != "ANULADO"), Decimal(0))
 
     @property
     def saldo(self) -> Decimal:

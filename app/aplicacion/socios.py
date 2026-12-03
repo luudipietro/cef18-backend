@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.dominio.errores import NoEncontradoError, ReglaNegocioError
-from app.dominio import Arancel, Cargo, Categoria, Cobro, EstadoCargo, Persona, Producto, Socio, TipoProducto
+from app.dominio import Arancel, Cargo, Categoria, Cobro, EstadoCargo, Persona, Producto, Socio, TipoProducto, Usuario
 from app.aplicacion.dto import SocioActualizar, SocioCrear
 from app.aplicacion import cargos as svc_cargos
 
@@ -62,7 +62,7 @@ def crear(db: Session, datos: SocioCrear) -> Socio:
     return socio
 
 
-def actualizar(db: Session, socio_id: int, datos: SocioActualizar) -> Socio:
+def actualizar(db: Session, socio_id: int, datos: SocioActualizar, usuario: Usuario) -> Socio:
     socio = obtener(db, socio_id)
     _validar_catalogos(db, datos.categoria_id, datos.arancel_id)
     otro = db.scalar(select(Persona).where(Persona.dni == datos.dni, Persona.id != socio.id))
@@ -74,6 +74,8 @@ def actualizar(db: Session, socio_id: int, datos: SocioActualizar) -> Socio:
     socio.arancel_id = datos.arancel_id
     socio.adulto_nombre = datos.adulto_nombre
     socio.adulto_telefono = datos.adulto_telefono
+    if datos.modalidad_seguro is not None:
+        svc_cargos.cambiar_modalidad_seguro(db, socio, datos.modalidad_seguro, usuario)
     db.commit()
     db.refresh(socio)
     return socio
@@ -110,8 +112,27 @@ def _temporadas(db: Session, socio_ids: list[int], anio: int) -> dict[int, str]:
     mapa = {EstadoCargo.PAGADO: "P", EstadoCargo.PENDIENTE: "D", EstadoCargo.PARCIAL: "D",
             EstadoCargo.ANULADO: "A"}
     for sid, periodo, estado in filas:
-        letras[sid][int(periodo[5:7]) - 1] = mapa[estado]
+        i = int(periodo[5:7]) - 1
+        # Una cuota anulada no tapa a la que la reemplazó en el mismo período
+        if estado == EstadoCargo.ANULADO and letras[sid][i] != "F":
+            continue
+        letras[sid][i] = mapa[estado]
     return {sid: "".join(v) for sid, v in letras.items()}
+
+
+def _seguros(db: Session, socio_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """Para cada socio: (cargos del seguro pagados, cargos del seguro vigentes). (0, n) = sin seguro."""
+    salida: dict[int, list[int]] = {sid: [0, 0] for sid in socio_ids}
+    if not socio_ids:
+        return {}
+    filas = db.execute(
+        select(Cargo.socio_id, Cargo.estado).join(Producto, Producto.id == Cargo.producto_id)
+        .where(Cargo.socio_id.in_(socio_ids), Producto.tipo == TipoProducto.SEGURO,
+               Cargo.estado != EstadoCargo.ANULADO)).all()
+    for sid, estado in filas:
+        salida[sid][1] += 1
+        salida[sid][0] += estado == EstadoCargo.PAGADO
+    return {sid: (v[0], v[1]) for sid, v in salida.items()}
 
 
 def _deudas(db: Session, socio_ids: list[int]) -> dict[int, Decimal]:
@@ -126,8 +147,11 @@ def _deudas(db: Session, socio_ids: list[int]) -> dict[int, Decimal]:
     return deudas
 
 
+ORDENES = ("apellido", "categoria", "numero")
+
+
 def buscar(db: Session, q: str, solo_activos: bool = True, con_deuda: bool = False,
-           categoria_id: int | None = None, limite: int = 30) -> list[dict]:
+           categoria_id: int | None = None, limite: int = 30, orden: str = "apellido") -> list[dict]:
     """Búsqueda incremental: por DNI si se escriben números, si no por apellido/nombre."""
     q = " ".join(q.split())
     consulta = select(Socio).join(Persona, Persona.id == Socio.id)
@@ -145,11 +169,19 @@ def buscar(db: Session, q: str, solo_activos: bool = True, con_deuda: bool = Fal
         consulta = consulta.where(Socio.activo)
     if categoria_id:
         consulta = consulta.where(Socio.categoria_id == categoria_id)
-    consulta = consulta.order_by(Persona.apellido, Persona.nombre).limit(200 if con_deuda else limite)
+    if orden == "categoria":
+        consulta = consulta.join(Categoria, Categoria.id == Socio.categoria_id).order_by(
+            Categoria.anio_referencia, Persona.apellido, Persona.nombre)
+    elif orden == "numero":
+        consulta = consulta.order_by(Socio.numero_socio)
+    else:
+        consulta = consulta.order_by(Persona.apellido, Persona.nombre)
+    consulta = consulta.limit(200 if con_deuda else limite)
     socios = list(db.scalars(consulta).unique())
     ids = [s.id for s in socios]
     temporadas = _temporadas(db, ids, date.today().year)
     deudas = _deudas(db, ids)
+    seguros = _seguros(db, ids)
     salida = []
     for s in socios:
         if con_deuda and deudas[s.id] <= 0:
@@ -157,7 +189,8 @@ def buscar(db: Session, q: str, solo_activos: bool = True, con_deuda: bool = Fal
         salida.append({"id": s.id, "numero_socio": s.numero_socio, "dni": s.persona.dni,
                        "nombre": s.persona.nombre, "apellido": s.persona.apellido,
                        "categoria": s.categoria.nombre, "arancel": s.arancel.nombre, "activo": s.activo,
-                       "deuda": deudas[s.id], "temporada": temporadas[s.id]})
+                       "deuda": deudas[s.id], "temporada": temporadas[s.id],
+                       "seguro_pagadas": seguros[s.id][0], "seguro_cuotas": seguros[s.id][1]})
     return salida[:limite]
 
 
@@ -170,13 +203,27 @@ def estado_cuenta(db: Session, socio_id: int, anio: int | None = None) -> dict:
     pendientes = [c for c in cargos if c.estado in (EstadoCargo.PENDIENTE, EstadoCargo.PARCIAL)]
     cobros = db.scalars(select(Cobro).where(Cobro.socio_id == socio.id)
                         .order_by(Cobro.fecha_hora.desc()).limit(15)).unique()
+    seguro = _seguros(db, [socio.id])[socio.id]
     return {
         "socio": socio,
         "anio": anio,
+        "seguro_pagadas": seguro[0],
+        "seguro_cuotas": seguro[1],
         "temporada": _temporadas(db, [socio.id], anio)[socio.id],
         "deuda": sum((c.saldo for c in pendientes), Decimal(0)),
         "pendientes": pendientes,
         "cargos": cargos,
         "cobros": [{"id": c.id, "fecha_hora": c.fecha_hora, "monto_total": c.monto_total,
-                    "usuario": c.usuario.persona.nombre_completo} for c in cobros],
+                    "conceptos": " + ".join(_concepto_corto(x.cargo.detalle) for x in c.lineas),
+                    "estado": c.estado.value, "usuario": c.usuario.persona.nombre_completo} for c in cobros],
     }
+
+
+def _concepto_corto(detalle: str) -> str:
+    """«Cuota social · Noviembre 2026» → «Cuota Nov 2026»; «Seguro anual · cuota 1/2» → «Seguro 1/2»."""
+    if detalle.startswith("Cuota social · "):
+        mes, anio = detalle.removeprefix("Cuota social · ").split()
+        return f"Cuota {mes[:3]} {anio}"
+    if detalle.startswith("Seguro"):
+        return "Seguro " + ("único" if "único" in detalle else detalle.rsplit(" ", 1)[-1])
+    return detalle

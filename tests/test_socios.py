@@ -68,3 +68,58 @@ def test_baja_logica_conserva_historial_y_oculta_de_busqueda(client, h_secretari
     assert len(inactivos) == 1
     e = client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_secretario).json()
     assert len(e["cargos"]) == 2
+
+
+def test_alta_con_ingreso_anterior_genera_cuotas_hasta_el_mes_actual(client, h_secretario):
+    hoy = date.today()
+    ingreso = date(hoy.year, 7, 15) if hoy.month >= 7 else date(hoy.year - 1, 7, 15)
+    r = client.post("/socios", json=datos_socio(fecha_ingreso=ingreso.isoformat()), headers=h_secretario)
+    e = client.get(f"/socios/{r.json()['id']}/estado-cuenta", params={"anio": ingreso.year},
+                   headers=h_secretario).json()
+    cuotas = sorted(c["periodo"] for c in e["cargos"] if c["tipo"] == "CUOTA")
+    esperados = (hoy.year - ingreso.year) * 12 + hoy.month - ingreso.month + 1
+    assert len(cuotas) == esperados
+    assert cuotas[0] == f"{ingreso:%Y-%m}" and cuotas[-1] == f"{hoy:%Y-%m}"
+    assert e["temporada"][:6] == "FFFFFF"  # antes del ingreso no hay cuotas
+
+
+def test_alta_con_ingreso_futuro_genera_solo_ese_mes(client, h_secretario):
+    r = client.post("/socios", json=datos_socio(fecha_ingreso=f"{date.today().year + 1}-03-01"), headers=h_secretario)
+    e = client.get(f"/socios/{r.json()['id']}/estado-cuenta", headers=h_secretario).json()
+    assert [c["periodo"] for c in e["cargos"] if c["tipo"] == "CUOTA"] == [f"{date.today().year + 1}-03"]
+
+
+def test_estado_del_seguro_en_busqueda(client, h_secretario):
+    client.post("/socios", json=datos_socio(modalidad_seguro="CUOTAS"), headers=h_secretario)
+    s = client.get("/socios", params={"q": "45123456"}, headers=h_secretario).json()[0]
+    assert (s["seguro_pagadas"], s["seguro_cuotas"]) == (0, 2)  # sin seguro
+
+
+def test_cambiar_modalidad_del_seguro_sin_pagos(client, h_secretario, socio):
+    datos = datos_socio(modalidad_seguro="CUOTAS")
+    r = client.put(f"/socios/{socio['id']}", json=datos, headers=h_secretario)
+    assert r.status_code == 200, r.text
+    assert r.json()["modalidad_seguro"] == "CUOTAS"
+    e = client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_secretario).json()
+    vigentes = [c["detalle"] for c in e["pendientes"] if c["tipo"] == "SEGURO"]
+    assert vigentes == ["Seguro anual · cuota 1/2", "Seguro anual · cuota 2/2"]
+    anulado = next(c for c in e["cargos"] if c["detalle"] == "Seguro anual · pago único")
+    assert anulado["estado"] == "ANULADO" and "modalidad" in anulado["motivo_anulacion"]
+
+
+def test_no_se_cambia_la_modalidad_si_el_seguro_tiene_pagos(client, h_secretario, socio):
+    from tests.conftest import pagar_seguro
+    pagar_seguro(client, h_secretario, socio["id"])
+    r = client.put(f"/socios/{socio['id']}", json=datos_socio(modalidad_seguro="CUOTAS"), headers=h_secretario)
+    assert r.status_code == 409
+    assert "anulá el cobro" in r.json()["detail"]
+
+
+def test_orden_por_categoria(client, h_secretario):
+    client.post("/socios", json=datos_socio(dni="41000001", apellido="Aguirre", categoria_id=2), headers=h_secretario)
+    client.post("/socios", json=datos_socio(dni="41000002", apellido="Zárate", categoria_id=1), headers=h_secretario)
+    por_apellido = [s["apellido"] for s in client.get("/socios", headers=h_secretario).json()]
+    por_categoria = [s["apellido"] for s in client.get("/socios", params={"orden": "categoria"},
+                                                       headers=h_secretario).json()]
+    assert por_apellido == ["Aguirre", "Zárate"]
+    assert por_categoria == ["Zárate", "Aguirre"]  # Cat. 2014 antes que Cat. 2015

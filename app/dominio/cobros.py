@@ -1,11 +1,17 @@
 """COBRO (el pago) y sus tablas de aplicación a cargos y de métodos de pago."""
+import enum
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.dominio.base import Base, Dinero
+
+
+class EstadoCobro(str, enum.Enum):
+    VIGENTE = "VIGENTE"
+    ANULADO = "ANULADO"   # cobro registrado por error: no cuenta para los cargos ni para la liquidación
 
 
 class Cobro(Base):
@@ -17,9 +23,15 @@ class Cobro(Base):
     fecha_hora: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     monto_total: Mapped[Decimal] = mapped_column(Dinero)
     observaciones: Mapped[str | None] = mapped_column(String(200))
+    estado: Mapped[EstadoCobro] = mapped_column(Enum(EstadoCobro, name="estado_cobro"), default=EstadoCobro.VIGENTE,
+                                                server_default=EstadoCobro.VIGENTE.value)
+    motivo_anulacion: Mapped[str | None] = mapped_column(String(200))
+    fecha_anulacion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    anulado_por: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
 
     socio = relationship("Socio", lazy="joined")
-    usuario = relationship("Usuario", lazy="joined")
+    usuario = relationship("Usuario", foreign_keys=[usuario_id], lazy="joined")
+    anulador = relationship("Usuario", foreign_keys=[anulado_por], lazy="joined")
     lineas: Mapped[list["CobroCargo"]] = relationship(back_populates="cobro", cascade="all, delete-orphan")
     pagos: Mapped[list["CobroMetodoPago"]] = relationship(back_populates="cobro", cascade="all, delete-orphan")
 

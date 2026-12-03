@@ -1,12 +1,12 @@
-"""Casos de uso de los CARGOS (deudas): generación al alta, cuotas mensuales y anulación."""
+"""Casos de uso de los CARGOS (deudas): generación al alta, cuotas mensuales, seguro y anulación."""
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.dominio.errores import NoEncontradoError, ReglaNegocioError
 from app.dominio import Cargo, EstadoCargo, ModalidadSeguro, Producto, Socio, TipoProducto, Usuario
+from app.dominio.errores import NoEncontradoError, ReglaNegocioError
 
 MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
          "Octubre", "Noviembre", "Diciembre"]
@@ -14,6 +14,16 @@ MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto
 
 def periodo_de(fecha: date) -> str:
     return f"{fecha.year}-{fecha.month:02d}"
+
+
+def periodos_entre(desde: date, hasta: date) -> list[str]:
+    """Períodos AAAA-MM desde el mes de `desde` hasta el de `hasta`, inclusive."""
+    anio, mes = desde.year, desde.month
+    salida = []
+    while (anio, mes) <= (hasta.year, hasta.month):
+        salida.append(f"{anio}-{mes:02d}")
+        anio, mes = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+    return salida
 
 
 def nombre_periodo(periodo: str) -> str:
@@ -30,14 +40,16 @@ def producto_activo(db: Session, tipo: TipoProducto) -> Producto:
 
 
 def generar_cuota(db: Session, socio: Socio, periodo: str) -> tuple[Cargo, bool]:
-    """Genera la cuota social del período (mensual o adelantada). Nunca duplica.
+    """Genera la cuota social del período (mensual, adelantada o para reponer una anulada).
 
+    Nunca duplica una cuota vigente: si el período ya tiene una cuota no anulada, la devuelve. Si la única
+    cuota del período fue anulada, genera una nueva (la anulada queda registrada).
     Devuelve (cargo, creado). El monto surge del arancel del socio (montos fijos).
     Con arancel de monto 0 (beca) el cargo nace PAGADO: no hay nada que cobrar.
     """
     prod = producto_activo(db, TipoProducto.CUOTA)
     existente = db.scalar(select(Cargo).where(Cargo.socio_id == socio.id, Cargo.producto_id == prod.id,
-                                              Cargo.periodo == periodo))
+                                              Cargo.periodo == periodo, Cargo.estado != EstadoCargo.ANULADO))
     if existente is not None:
         return existente, False
     monto = socio.arancel.monto
@@ -49,10 +61,10 @@ def generar_cuota(db: Session, socio: Socio, periodo: str) -> tuple[Cargo, bool]
     return cargo, True
 
 
-def generar_cargos_alta(db: Session, socio: Socio) -> list[Cargo]:
-    """RN-01: al alta se generan el seguro (pago único o en cuotas) y la cuota del mes de ingreso."""
-    cargos: list[Cargo] = []
+def generar_seguro(db: Session, socio: Socio) -> list[Cargo]:
+    """Cargos del seguro según la modalidad del socio: pago único o en cuotas."""
     seguro = producto_activo(db, TipoProducto.SEGURO)
+    cargos: list[Cargo] = []
     if socio.modalidad_seguro == ModalidadSeguro.CUOTAS and seguro.permite_cuotas and seguro.cantidad_cuotas > 1:
         monto_cuota = seguro.precio_cuota or (seguro.precio_base / seguro.cantidad_cuotas).quantize(Decimal("0.01"))
         for i in range(1, seguro.cantidad_cuotas + 1):
@@ -64,9 +76,41 @@ def generar_cargos_alta(db: Session, socio: Socio) -> list[Cargo]:
                             monto_total=seguro.precio_base))
     db.add_all(cargos)
     db.flush()
-    cuota, _ = generar_cuota(db, socio, periodo_de(socio.fecha_ingreso))
-    cargos.append(cuota)
     return cargos
+
+
+def generar_cargos_alta(db: Session, socio: Socio) -> list[Cargo]:
+    """RN-01: al alta se generan el seguro y las cuotas desde el mes de ingreso hasta el mes actual.
+
+    Si la fecha de ingreso es futura, se genera solo la cuota de ese mes.
+    """
+    cargos = generar_seguro(db, socio)
+    hasta = max(socio.fecha_ingreso, date.today())
+    for periodo in periodos_entre(socio.fecha_ingreso, hasta):
+        cuota, _ = generar_cuota(db, socio, periodo)
+        cargos.append(cuota)
+    return cargos
+
+
+def cambiar_modalidad_seguro(db: Session, socio: Socio, nueva: ModalidadSeguro, usuario: Usuario) -> None:
+    """Cambia pago único ↔ cuotas: anula los cargos del seguro vigentes y genera los nuevos.
+
+    Solo es posible si el seguro todavía no tiene pagos.
+    """
+    if socio.modalidad_seguro == nueva:
+        return
+    seguros = db.scalars(select(Cargo).join(Producto, Producto.id == Cargo.producto_id).where(
+        Cargo.socio_id == socio.id, Producto.tipo == TipoProducto.SEGURO,
+        Cargo.estado != EstadoCargo.ANULADO)).unique().all()
+    if any(c.estado != EstadoCargo.PENDIENTE for c in seguros):
+        raise ReglaNegocioError("No se puede cambiar la modalidad del seguro porque ya tiene pagos. "
+                                "Si fue un error, primero anulá el cobro.", 409)
+    for c in seguros:
+        _anular(c, f"Cambio de modalidad del seguro a {'cuotas' if nueva == ModalidadSeguro.CUOTAS else 'pago único'}",
+                usuario)
+    socio.modalidad_seguro = nueva
+    db.flush()
+    generar_seguro(db, socio)
 
 
 def generar_cuotas_mensuales(db: Session, periodo: str) -> tuple[int, int]:
@@ -80,19 +124,23 @@ def generar_cuotas_mensuales(db: Session, periodo: str) -> tuple[int, int]:
     return creadas, existentes
 
 
+def _anular(cargo: Cargo, motivo: str, usuario: Usuario) -> None:
+    cargo.estado = EstadoCargo.ANULADO
+    cargo.motivo_anulacion = motivo.strip()
+    cargo.fecha_anulacion = datetime.now(UTC)
+    cargo.anulado_por = usuario.id
+
+
 def anular_cargo(db: Session, cargo_id: int, motivo: str, usuario: Usuario) -> Cargo:
     """RN-05: la anulación nunca borra el registro; deja motivo, fecha y responsable.
 
-    Solo se anulan cargos PENDIENTES: uno con pagos aplicados requeriría una devolución.
+    Solo se anulan cargos PENDIENTES: uno con pagos aplicados requiere anular primero el cobro.
     """
     cargo = db.get(Cargo, cargo_id)
     if cargo is None:
         raise NoEncontradoError("Cargo inexistente")
     if cargo.estado != EstadoCargo.PENDIENTE:
         raise ReglaNegocioError(f"No se puede anular un cargo en estado {cargo.estado.value}", 409)
-    cargo.estado = EstadoCargo.ANULADO
-    cargo.motivo_anulacion = motivo.strip()
-    cargo.fecha_anulacion = datetime.now(UTC)
-    cargo.anulado_por = usuario.id
+    _anular(cargo, motivo, usuario)
     db.commit()
     return cargo

@@ -29,8 +29,9 @@ def cargo_out(c: Cargo) -> CargoOut:
 
 @router.get("", response_model=list[SocioResumen])
 def buscar(q: str = "", activos: bool = True, con_deuda: bool = False, categoria_id: int | None = None,
-           limite: int = Query(30, le=100), db: Session = Depends(get_db), _: Usuario = Depends(requiere(*TODOS))):
-    return svc.buscar(db, q, activos, con_deuda, categoria_id, limite)
+           limite: int = Query(30, le=100), orden: str = Query("apellido", pattern="^(apellido|categoria|numero)$"),
+           db: Session = Depends(get_db), _: Usuario = Depends(requiere(*TODOS))):
+    return svc.buscar(db, q, activos, con_deuda, categoria_id, limite, orden)
 
 
 @router.post("", response_model=SocioOut, status_code=201)
@@ -45,8 +46,8 @@ def obtener(socio_id: int, db: Session = Depends(get_db), _: Usuario = Depends(r
 
 @router.put("/{socio_id}", response_model=SocioOut)
 def actualizar(socio_id: int, datos: SocioActualizar, db: Session = Depends(get_db),
-               _: Usuario = Depends(requiere(*COBRADORES))):
-    return socio_out(svc.actualizar(db, socio_id, datos))
+               usuario: Usuario = Depends(requiere(*COBRADORES))):
+    return socio_out(svc.actualizar(db, socio_id, datos, usuario))
 
 
 @router.delete("/{socio_id}", response_model=SocioOut)
@@ -64,5 +65,5 @@ def estado_cuenta(socio_id: int, anio: int | None = None, db: Session = Depends(
                   _: Usuario = Depends(requiere(*TODOS))):
     e = svc.estado_cuenta(db, socio_id, anio)
     return EstadoCuentaOut(socio=socio_out(e["socio"]), anio=e["anio"], temporada=e["temporada"],
-                           deuda=e["deuda"], pendientes=[cargo_out(c) for c in e["pendientes"]],
+                           deuda=e["deuda"], seguro_pagadas=e["seguro_pagadas"], seguro_cuotas=e["seguro_cuotas"], pendientes=[cargo_out(c) for c in e["pendientes"]],
                            cargos=[cargo_out(c) for c in e["cargos"]], cobros=e["cobros"])

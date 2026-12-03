@@ -198,3 +198,56 @@ def test_regla_del_seguro_se_puede_desactivar(client, h_secretario, socio, sin_r
 
 def test_configuracion_expone_la_regla(client, h_secretario):
     assert client.get("/configuracion", headers=h_secretario).json() == {"seguro_antes_que_cuota": True}
+
+
+def test_cuota_anulada_se_puede_volver_a_generar(client, h_secretario, socio):
+    r = client.post("/cargos/cuota-adelantada", json={"socio_id": socio["id"], "periodo": "2027-02"}, headers=h_secretario)
+    anulada = r.json()["id"]
+    client.post(f"/cargos/{anulada}/anular", json={"motivo": "Generada por error"}, headers=h_secretario)
+    r2 = client.post("/cargos/cuota-adelantada", json={"socio_id": socio["id"], "periodo": "2027-02"}, headers=h_secretario)
+    assert r2.status_code == 200
+    assert r2.json()["id"] != anulada and r2.json()["estado"] == "PENDIENTE"
+    e = client.get(f"/socios/{socio['id']}/estado-cuenta", params={"anio": 2027}, headers=h_secretario).json()
+    assert e["temporada"][1] == "D"  # la nueva cuota manda sobre la anulada
+
+
+def test_anular_cobro_revierte_los_cargos(client, h_secretario, socio):
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"]}, {"cargo_id": p[CUOTA_MES]["id"]}],
+               [{"metodo_pago_id": 1, "monto": 95000}])
+    cobro_id = r.json()["cobro_id"]
+    r = client.post(f"/cobros/{cobro_id}/anular", json={"motivo": "Se cobró al socio equivocado"}, headers=h_secretario)
+    assert r.status_code == 200, r.text
+    assert r.json()["estado"] == "ANULADO" and r.json()["anulado_por"] == "PRUEBA, Secretario"
+    p2, e = pendientes(client, h_secretario, socio["id"])
+    assert set(p2) == {SEGURO, CUOTA_MES} and p2[SEGURO]["saldo"] == 50000
+    assert e["cobros"][0]["estado"] == "ANULADO"
+    # se puede volver a cobrar y no se anula dos veces
+    assert cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"]}],
+                  [{"metodo_pago_id": 1, "monto": 50000}]).status_code == 201
+    assert client.post(f"/cobros/{cobro_id}/anular", json={"motivo": "otra vez"}, headers=h_secretario).status_code == 409
+
+
+def test_anular_un_cobro_de_un_pago_parcial_deja_el_resto(client, h_secretario, socio):
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    c1 = cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"], "monto_nominal": 20000}],
+                [{"metodo_pago_id": 1, "monto": 20000}]).json()["cobro_id"]
+    cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"], "monto_nominal": 10000}],
+           [{"metodo_pago_id": 1, "monto": 10000}])
+    client.post(f"/cobros/{c1}/anular", json={"motivo": "error"}, headers=h_secretario)
+    p2, _ = pendientes(client, h_secretario, socio["id"])
+    assert p2[SEGURO]["estado"] == "PARCIAL" and p2[SEGURO]["monto_aplicado"] == 10000
+
+
+def test_historial_muestra_conceptos(client, h_secretario, socio):
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"]}, {"cargo_id": p[CUOTA_MES]["id"]}],
+           [{"metodo_pago_id": 1, "monto": 95000}])
+    _, e = pendientes(client, h_secretario, socio["id"])
+    assert e["cobros"][0]["conceptos"].startswith("Seguro único + Cuota ")
+
+
+def test_encargado_de_pagos_no_anula_cobros(client, h_pagos, h_secretario, socio):
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    c = cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"]}], [{"metodo_pago_id": 1, "monto": 50000}])
+    assert client.post(f"/cobros/{c.json()['cobro_id']}/anular", json={"motivo": "x" * 5}, headers=h_pagos).status_code == 403

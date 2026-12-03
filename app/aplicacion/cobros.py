@@ -1,4 +1,5 @@
-"""Casos de uso de los COBROS: aplicación de pagos a cargos, descuentos y métodos de pago."""
+"""Casos de uso de los COBROS: aplicación de pagos a cargos, descuentos, métodos de pago y anulación."""
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
@@ -6,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.infraestructura.config import get_settings
 from app.dominio.errores import NoEncontradoError, ReglaNegocioError
-from app.dominio import (Cargo, Cobro, CobroCargo, CobroMetodoPago, EstadoCargo, MetodoPago, Producto, Rol,
-                        Socio, TipoProducto, Usuario)
+from app.dominio import (Cargo, Cobro, CobroCargo, CobroMetodoPago, EstadoCargo, EstadoCobro, MetodoPago, Producto,
+                        Rol, Socio, TipoProducto, Usuario)
 from app.aplicacion.dto import CobroIn
 from app.aplicacion.numeros_letras import numero_a_letras
 
@@ -77,9 +78,7 @@ def registrar_cobro(db: Session, datos: CobroIn, usuario: Usuario) -> Cobro:
     db.flush()
     # Actualizar el estado de cada cargo según lo aplicado
     for linea in cobro.lineas:
-        cargo = cargos[linea.cargo_id]
-        db.refresh(cargo, attribute_names=["aplicaciones"])
-        cargo.estado = EstadoCargo.PAGADO if cargo.monto_aplicado >= cargo.monto_total else EstadoCargo.PARCIAL
+        _recalcular_estado(db, cargos[linea.cargo_id])
     db.commit()
     db.refresh(cobro)
     return cobro
@@ -104,6 +103,40 @@ def _validar_seguro_antes_que_cuota(db: Session, socio: Socio, cargos: dict[int,
     if linea is None or (linea.monto_nominal is not None and linea.monto_nominal < primer_seguro.saldo):
         raise ReglaNegocioError("No se puede cobrar la cuota social sin el seguro pagado "
                                 f"(falta «{primer_seguro.detalle}»)")
+
+
+def _recalcular_estado(db: Session, cargo: Cargo) -> None:
+    """Estado del cargo según lo aplicado por los cobros vigentes."""
+    db.refresh(cargo, attribute_names=["aplicaciones"])
+    aplicado = cargo.monto_aplicado
+    if aplicado >= cargo.monto_total:
+        cargo.estado = EstadoCargo.PAGADO
+    elif aplicado > 0:
+        cargo.estado = EstadoCargo.PARCIAL
+    else:
+        cargo.estado = EstadoCargo.PENDIENTE
+
+
+def anular_cobro(db: Session, cobro_id: int, motivo: str, usuario: Usuario) -> Cobro:
+    """Anula un cobro registrado por error. No se borra: queda con motivo, fecha y responsable.
+
+    Los cargos que cancelaba vuelven a quedar pendientes (o parciales, si tienen otros pagos), y el cobro
+    deja de contar para la liquidación a profesores y para la caja.
+    """
+    cobro = obtener(db, cobro_id)
+    if cobro.estado == EstadoCobro.ANULADO:
+        raise ReglaNegocioError("El cobro ya está anulado", 409)
+    cobro.estado = EstadoCobro.ANULADO
+    cobro.motivo_anulacion = motivo.strip()
+    cobro.fecha_anulacion = datetime.now(UTC)
+    cobro.anulado_por = usuario.id
+    db.flush()
+    for linea in cobro.lineas:
+        if linea.cargo.estado != EstadoCargo.ANULADO:
+            _recalcular_estado(db, linea.cargo)
+    db.commit()
+    db.refresh(cobro)
+    return cobro
 
 
 def obtener(db: Session, cobro_id: int) -> Cobro:
@@ -135,4 +168,8 @@ def comprobante(db: Session, cobro_id: int) -> dict:
         "pagos": [{"metodo": p.metodo.nombre, "monto": p.monto} for p in cobro.pagos],
         "total": cobro.monto_total,
         "total_en_letras": numero_a_letras(cobro.monto_total),
+        "estado": cobro.estado.value,
+        "motivo_anulacion": cobro.motivo_anulacion,
+        "fecha_anulacion": cobro.fecha_anulacion,
+        "anulado_por": cobro.anulador.persona.nombre_completo if cobro.anulador else None,
     }
