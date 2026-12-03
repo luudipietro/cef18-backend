@@ -42,6 +42,12 @@ Documentación interactiva de la API: http://localhost:8000/docs
 Los usuarios de prueba (`admin`, `secretario`, `pagos`) y sus contraseñas están en `.env.example`
 (solo para desarrollo).
 
+## Producción
+
+La imagen Docker (`Dockerfile`) aplica las migraciones, ejecuta `python -m app.infraestructura.inicializar`
+(catálogos del club y primer administrador desde variables de entorno, sin datos de prueba) y levanta uvicorn.
+El despliegue completo está en el repositorio `cef18-deploy`.
+
 ## Pruebas
 
 ```powershell

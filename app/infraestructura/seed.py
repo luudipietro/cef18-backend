@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.infraestructura.config import get_settings
 from app.infraestructura.db import SessionLocal
+from app.infraestructura.inicializar import cargar_catalogos
 from app.infraestructura.seguridad import hash_password
-from app.dominio import (Arancel, Categoria, Cobro, EstadoCargo, MetodoPago, ModalidadSeguro, Persona, Producto,
-                        Rol, TipoProducto, Usuario)
+from app.dominio import Arancel, Categoria, Cobro, MetodoPago, ModalidadSeguro, Persona, Rol, Usuario
 from app.aplicacion.dto import CobroIn, LineaCobroIn, PagoIn
 from app.aplicacion.dto import SocioCrear
 from app.aplicacion import cargos as svc_cargos
@@ -22,28 +22,6 @@ from app.aplicacion import cobros as svc_cobros
 from app.aplicacion import socios as svc_socios
 
 D = Decimal
-
-
-def cargar_catalogos(db: Session) -> None:
-    db.add_all([Categoria(nombre=f"Cat. {a}", anio_referencia=a) for a in range(2006, 2023)])
-    db.add_all([
-        Arancel(nombre="Completa", monto=D(45000)),
-        Arancel(nombre="2 Hermanos", monto=D(40000)),
-        Arancel(nombre="3 Hermanos", monto=D(35000)),
-        Arancel(nombre="Media Beca", monto=D(23000)),
-        Arancel(nombre="Beca", monto=D(0)),
-    ])
-    db.add_all([
-        Producto(nombre="Cuota social", tipo=TipoProducto.CUOTA, precio_base=D(0)),
-        Producto(nombre="Seguro anual", tipo=TipoProducto.SEGURO, precio_base=D(50000), permite_cuotas=True,
-                 cantidad_cuotas=2, precio_cuota=D(30000)),
-    ])
-    db.add_all([
-        MetodoPago(nombre="Efectivo", es_efectivo=True),
-        MetodoPago(nombre="Transferencia"),
-        MetodoPago(nombre="Tarjeta de débito"),
-    ])
-    db.commit()
 
 
 def crear_usuario(db: Session, dni: str, nombre: str, apellido: str, username: str, password: str, rol: Rol):
