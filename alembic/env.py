@@ -3,9 +3,8 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from app.core.config import get_settings
-from app.core.db import Base
-import app.models  # noqa: F401  (registra las entidades en Base.metadata)
+from app.infraestructura.config import get_settings
+from app.dominio import Base  # registra todas las entidades en Base.metadata
 
 config = context.config
 if config.config_file_name is not None:

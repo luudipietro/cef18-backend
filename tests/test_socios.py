@@ -3,14 +3,14 @@ from datetime import date
 from tests.conftest import datos_socio
 
 
-def test_alta_genera_matricula_seguro_y_cuota_del_mes(client, h_secretario, socio):
+def test_alta_genera_seguro_y_cuota_del_mes(client, h_secretario, socio):
     e = client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_secretario).json()
     tipos = sorted(c["tipo"] for c in e["pendientes"])
-    assert tipos == ["CUOTA", "MATRICULA", "SEGURO"]
+    assert tipos == ["CUOTA", "SEGURO"]
     cuota = next(c for c in e["pendientes"] if c["tipo"] == "CUOTA")
     assert cuota["monto_total"] == 45000  # monto del arancel "Completa"
     assert cuota["periodo"] == f"{date.today():%Y-%m}"
-    assert e["deuda"] == 45000 + 50000 + 10000
+    assert e["deuda"] == 45000 + 50000
     assert e["temporada"][date.today().month - 1] == "D"
 
 
@@ -48,7 +48,7 @@ def test_busqueda_por_apellido_y_por_dni(client, h_secretario, socio):
     assert len(client.get("/socios", params={"q": "pe"}, headers=h_secretario).json()) == 2
     por_dni = client.get("/socios", params={"q": "4512"}, headers=h_secretario).json()
     assert [s["dni"] for s in por_dni] == ["45123456"]
-    assert por_dni[0]["deuda"] == 105000
+    assert por_dni[0]["deuda"] == 95000
     assert len(por_dni[0]["temporada"]) == 12
 
 
@@ -67,4 +67,4 @@ def test_baja_logica_conserva_historial_y_oculta_de_busqueda(client, h_secretari
     inactivos = client.get("/socios", params={"q": "Pérez", "activos": False}, headers=h_secretario).json()
     assert len(inactivos) == 1
     e = client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_secretario).json()
-    assert len(e["cargos"]) == 3
+    assert len(e["cargos"]) == 2

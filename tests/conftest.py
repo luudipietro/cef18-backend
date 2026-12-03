@@ -7,12 +7,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-import app.models  # noqa: F401
-from app.core.config import get_settings
-from app.core.db import Base, get_db
-from app.core.security import hash_password
-from app.main import app
-from app.models import (Arancel, Categoria, MetodoPago, Persona, Producto, Rol, TipoProducto, Usuario)
+from app.api.main import app
+from app.dominio import Arancel, Base, Categoria, MetodoPago, Persona, Producto, Rol, TipoProducto, Usuario
+from app.infraestructura.config import get_settings
+from app.infraestructura.db import get_db
+from app.infraestructura.seguridad import hash_password
 
 engine = create_engine(get_settings().test_database_url)
 TestSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -40,8 +39,6 @@ def db():
         Producto(nombre="Cuota social", tipo=TipoProducto.CUOTA),
         Producto(nombre="Seguro anual", tipo=TipoProducto.SEGURO, precio_base=Decimal(50000),
                  permite_cuotas=True, cantidad_cuotas=2, precio_cuota=Decimal(30000)),
-        Producto(nombre="Matrícula", tipo=TipoProducto.MATRICULA, precio_base=Decimal(10000)),
-        Producto(nombre="Torneo", tipo=TipoProducto.TORNEO, precio_base=Decimal(15000)),
     ])
     s.add_all([MetodoPago(nombre="Efectivo", es_efectivo=True), MetodoPago(nombre="Transferencia")])
     for dni, user, rol in [("1", "admin", Rol.ADMIN), ("2", "secretario", Rol.SECRETARIO),
@@ -100,3 +97,20 @@ def socio(client, h_secretario):
     r = client.post("/socios", json=datos_socio(), headers=h_secretario)
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def pendientes(client, h, socio_id):
+    e = client.get(f"/socios/{socio_id}/estado-cuenta", headers=h).json()
+    return {c["detalle"]: c for c in e["pendientes"]}, e
+
+
+def cobrar(client, h, socio_id, lineas, pagos):
+    return client.post("/cobros", json={"socio_id": socio_id, "lineas": lineas, "pagos": pagos}, headers=h)
+
+
+def pagar_seguro(client, h, socio_id):
+    """Cancela el seguro (pago único) para habilitar el cobro de cuotas (RN-11)."""
+    p, _ = pendientes(client, h, socio_id)
+    seguro = next(c for c in p.values() if c["tipo"] == "SEGURO")
+    r = cobrar(client, h, socio_id, [{"cargo_id": seguro["id"]}], [{"metodo_pago_id": 1, "monto": seguro["saldo"]}])
+    assert r.status_code == 201, r.text

@@ -33,7 +33,10 @@ def test_encargado_de_pagos_puede_consultar(client, h_pagos, socio):
     assert client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_pagos).status_code == 200
 
 
-def test_secretario_no_puede_anular_ni_generar_mensual(client, h_secretario, socio):
-    assert client.post("/cargos/1/anular", json={"motivo": "lesión"}, headers=h_secretario).status_code == 403
+def test_secretario_no_puede_generar_cuotas_mensuales(client, h_secretario, socio):
     assert client.post("/cargos/generar-mensual", json={"periodo": "2026-12"},
                        headers=h_secretario).status_code == 403
+
+
+def test_encargado_de_pagos_no_puede_anular(client, h_pagos, socio):
+    assert client.post("/cargos/1/anular", json={"motivo": "lesión"}, headers=h_pagos).status_code == 403
