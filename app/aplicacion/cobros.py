@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.infraestructura.config import get_settings
 from app.dominio.errores import NoEncontradoError, ReglaNegocioError
-from app.dominio import (Cargo, Cobro, CobroCargo, CobroMetodoPago, EstadoCargo, EstadoCobro, MetodoPago, Producto,
-                        Rol, Socio, TipoProducto, Usuario)
+from app.dominio import (Cargo, Cobro, CobroCargo, CobroMetodoPago, EstadoCargo, EstadoCobro, Liquidacion, MetodoPago,
+                        Producto, Rol, Socio, TipoProducto, Usuario)
 from app.aplicacion.dto import CobroIn
 from app.aplicacion.numeros_letras import numero_a_letras
 
@@ -126,6 +126,13 @@ def anular_cobro(db: Session, cobro_id: int, motivo: str, usuario: Usuario) -> C
     cobro = obtener(db, cobro_id)
     if cobro.estado == EstadoCobro.ANULADO:
         raise ReglaNegocioError("El cobro ya está anulado", 409)
+    # Regla 10: lo que ya se liquidó a los profesores no puede dejar de estar cobrado.
+    liquidadas = {linea.cargo.liquidacion_id for linea in cobro.lineas if linea.cargo.liquidacion_id is not None}
+    if liquidadas:
+        periodos = ", ".join(sorted(f"{db.get(Liquidacion, i).periodo:%m/%Y}" for i in liquidadas))
+        raise ReglaNegocioError(f"No se puede anular: el cobro incluye cuotas ya liquidadas a los profesores "
+                                f"(liquidación {periodos}). Para anularlo, primero hay que anular la liquidación.",
+                                409)
     cobro.estado = EstadoCobro.ANULADO
     cobro.motivo_anulacion = motivo.strip()
     cobro.fecha_anulacion = datetime.now(UTC)

@@ -35,8 +35,10 @@ class Cargo(Base):
     motivo_anulacion: Mapped[str | None] = mapped_column(String(200))
     fecha_anulacion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     anulado_por: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
+    # Tipo de cuota con que se generó (regla 9). NULL en los seguros.
     arancel_id: Mapped[int | None] = mapped_column(ForeignKey("arancel.id"), nullable=True)
-    liquidacion_id:Mapped[int | None] = mapped_column(ForeignKey("liquidacion.id"), nullable=True, index=True)
+    # Liquidación a profesores que la incluyó (NULL = todavía no liquidada). Solo cuotas PAGADAS.
+    liquidacion_id: Mapped[int | None] = mapped_column(ForeignKey("liquidacion.id"), nullable=True, index=True)
     
     producto = relationship("Producto", lazy="joined")
     arancel = relationship("Arancel", lazy='joined')

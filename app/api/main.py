@@ -3,7 +3,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.controladores import auth, cargos, catalogos, cobros, socios, usuarios
+from app.api.controladores import auth, cargos, catalogos, cobros, liquidaciones, profesores, socios, usuarios
 from app.infraestructura.config import get_settings
 from app.dominio.errores import ReglaNegocioError
 
@@ -21,7 +21,8 @@ def regla_negocio(_: Request, exc: ReglaNegocioError):
     return JSONResponse(status_code=exc.codigo, content={"detail": exc.mensaje})
 
 
-for r in (auth.router, socios.router, cargos.router, cobros.router, catalogos.router, usuarios.router):
+for r in (auth.router, socios.router, cargos.router, cobros.router, catalogos.router, usuarios.router,
+          profesores.router, liquidaciones.router):
     app.include_router(r)
 
 

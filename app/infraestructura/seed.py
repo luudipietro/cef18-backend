@@ -16,9 +16,10 @@ from app.infraestructura.inicializar import cargar_catalogos
 from app.infraestructura.seguridad import hash_password
 from app.dominio import Arancel, Categoria, Cobro, MetodoPago, ModalidadSeguro, Persona, Rol, Usuario
 from app.aplicacion.dto import CobroIn, LineaCobroIn, PagoIn
-from app.aplicacion.dto import SocioCrear
+from app.aplicacion.dto import AsignacionIn, ProfesorCrear, SocioCrear
 from app.aplicacion import cargos as svc_cargos
 from app.aplicacion import cobros as svc_cobros
+from app.aplicacion import profesores as svc_profesores
 from app.aplicacion import socios as svc_socios
 
 D = Decimal
@@ -86,6 +87,24 @@ def cargar_socios(db: Session, admin: Usuario, secretario: Usuario) -> None:
             db.commit()
 
 
+# Montos ficticios por cuota para la liquidación a profesores (los reales los define el club).
+MONTO_PROFESOR = {"Completa": D(5000), "2 Hermanos": D(4500), "3 Hermanos": D(4000), "Media Beca": D(2500)}
+PROFESORES = [("26111333", "Hernán", "Quiroga", [2014, 2015]), ("29222444", "Paula", "Juárez", [2016, 2017]),
+              ("31333555", "Diego", "Salas", [2017, 2018, 2019])]
+
+
+def cargar_profesores(db: Session) -> None:
+    for a in db.scalars(select(Arancel)):
+        a.monto_profesor = MONTO_PROFESOR.get(a.nombre, D(0))
+    db.commit()
+    categorias = {c.anio_referencia: c.id for c in db.scalars(select(Categoria))}
+    inicio = date(date.today().year, 1, 1)
+    for dni, nombre, apellido, anios in PROFESORES:
+        prof = svc_profesores.crear(db, ProfesorCrear(dni=dni, nombre=nombre, apellido=apellido, fecha_alta=inicio))
+        for anio in anios:
+            svc_profesores.asignar_categoria(db, prof.id, AsignacionIn(categoria_id=categorias[anio], fecha_desde=inicio))
+
+
 def main() -> None:
     s = get_settings()
     with SessionLocal() as db:
@@ -98,8 +117,9 @@ def main() -> None:
                               Rol.SECRETARIO)
         crear_usuario(db, "28333444", "Juan", "Ceballos", "pagos", s.seed_encargado_password, Rol.ENCARGADO_PAGOS)
         cargar_socios(db, admin, secre)
+        cargar_profesores(db)
         n_cobros = len(db.scalars(select(Cobro)).all())
-        print(f"Seed cargado: 20 socios ficticios, {n_cobros} cobros, 3 usuarios de prueba (ver .env).")
+        print(f"Seed cargado: 20 socios ficticios, {n_cobros} cobros, 3 profesores y 3 usuarios de prueba (ver .env).")
 
 
 if __name__ == "__main__":

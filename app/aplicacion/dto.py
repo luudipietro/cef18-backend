@@ -96,3 +96,47 @@ class UsuarioActualizar(BaseModel):
 
 class PasswordIn(BaseModel):
     password: str = Field(min_length=8, max_length=72)
+
+
+class DatosProfesor(BaseModel):
+    dni: str = Field(min_length=6, max_length=15)
+    nombre: str = Field(min_length=1, max_length=80)
+    apellido: str = Field(min_length=1, max_length=80)
+    telefono: str | None = None
+    email: str | None = None
+
+    @field_validator("dni")
+    @classmethod
+    def dni_numerico(cls, v: str) -> str:
+        v = v.replace(".", "").strip()
+        if not v.isdigit():
+            raise ValueError("El DNI debe contener solo números")
+        return v
+
+    @field_validator("nombre", "apellido")
+    @classmethod
+    def limpiar(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class ProfesorCrear(DatosProfesor):
+    fecha_alta: date | None = None
+
+
+class ProfesorActualizar(DatosProfesor):
+    pass
+
+
+class AsignacionIn(BaseModel):
+    categoria_id: int
+    fecha_desde: date | None = None  # por defecto, hoy
+
+
+class CerrarAsignacionIn(BaseModel):
+    fecha_hasta: date | None = None  # por defecto, hoy (último día en que dirige la categoría)
+
+
+class LiquidacionGenerar(BaseModel):
+    periodo: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")  # mes que se liquida, AAAA-MM
+    fecha_hasta: date                                          # día de cierre: entran los cobros hasta ese día
+

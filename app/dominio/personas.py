@@ -68,6 +68,9 @@ class Profesor(Base):
     fecha_alta: Mapped[date] = mapped_column(Date)
 
     persona: Mapped[Persona] = relationship(lazy="joined")
+    # Categorías que dirige, con vigencia. Una asignación no se borra ni se edita hacia atrás: se cierra.
+    asignaciones: Mapped[list["ProfesorCategoria"]] = relationship(  # noqa: F821
+        back_populates="profesor", order_by="ProfesorCategoria.fecha_desde")
 
 
 class Usuario(Base):
