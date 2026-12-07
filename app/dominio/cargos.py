@@ -35,8 +35,11 @@ class Cargo(Base):
     motivo_anulacion: Mapped[str | None] = mapped_column(String(200))
     fecha_anulacion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     anulado_por: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
-
+    arancel_id: Mapped[int | None] = mapped_column(ForeignKey("arancel.id"), nullable=True)
+    liquidacion_id:Mapped[int | None] = mapped_column(ForeignKey("liquidacion.id"), nullable=True, index=True)
+    
     producto = relationship("Producto", lazy="joined")
+    arancel = relationship("Arancel", lazy='joined')
     aplicaciones: Mapped[list["CobroCargo"]] = relationship(back_populates="cargo")  # noqa: F821
 
     @property

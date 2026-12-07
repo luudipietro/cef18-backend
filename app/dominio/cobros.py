@@ -49,7 +49,6 @@ class CobroCargo(Base):
     motivo_descuento: Mapped[str | None] = mapped_column(String(150))
     autorizado_por: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
     monto_cobrado: Mapped[Decimal] = mapped_column(Dinero)
-    liquidacion_id: Mapped[int | None] = mapped_column(ForeignKey("liquidacion.id"), index=True)
 
     cobro: Mapped[Cobro] = relationship(back_populates="lineas")
     cargo = relationship("Cargo", back_populates="aplicaciones", lazy="joined")

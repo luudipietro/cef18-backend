@@ -48,6 +48,8 @@ class Arancel(Base):
     nombre: Mapped[str] = mapped_column(String(40), unique=True)
     monto: Mapped[Decimal] = mapped_column(Dinero)
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
+    monto_profesor: Mapped[Decimal] = mapped_column(Dinero,default=0, server_default='0')
+    
 
 
 class Producto(Base):
