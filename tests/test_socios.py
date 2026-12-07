@@ -1,6 +1,9 @@
 from datetime import date
 
-from tests.conftest import datos_socio
+from sqlalchemy import select
+
+from app.dominio import Cargo
+from tests.conftest import cobrar, datos_socio, pagar_seguro
 
 
 def test_alta_genera_seguro_y_cuota_del_mes(client, h_secretario, socio):
@@ -123,3 +126,86 @@ def test_orden_por_categoria(client, h_secretario):
                                                        headers=h_secretario).json()]
     assert por_apellido == ["Aguirre", "Zárate"]
     assert por_categoria == ["Zárate", "Aguirre"]  # Cat. 2014 antes que Cat. 2015
+
+
+def _ingreso_hace_dos_meses() -> str:
+    """Fecha de ingreso que deja al socio con 3 cuotas (los últimos tres meses), en cualquier mes del año."""
+    hoy = date.today()
+    anio, mes = (hoy.year, hoy.month - 2) if hoy.month > 2 else (hoy.year - 1, hoy.month + 10)
+    return date(anio, mes, 1).isoformat()
+
+
+def _cuotas(client, h, socio_id) -> list[dict]:
+    e = client.get(f"/socios/{socio_id}/estado-cuenta", headers=h).json()
+    return sorted((c for c in e["cargos"] if c["tipo"] == "CUOTA"), key=lambda c: (c["periodo"], c["id"]))
+
+
+def _cambiar_arancel(client, h, datos, arancel_id):
+    r = client.put(f"/socios/{datos['id']}", json={**datos, "arancel_id": arancel_id}, headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_cambio_de_arancel_regenera_las_cuotas_pendientes(client, h_secretario, db):
+    datos = datos_socio(fecha_ingreso=_ingreso_hace_dos_meses())
+    socio = client.post("/socios", json=datos, headers=h_secretario).json()
+    ids_antes = {c["id"] for c in _cuotas(client, h_secretario, socio["id"])}
+
+    _cambiar_arancel(client, h_secretario, {**datos, "id": socio["id"]}, 3)  # Completa → 2 Hermanos
+
+    cuotas = _cuotas(client, h_secretario, socio["id"])
+    anuladas = [c for c in cuotas if c["estado"] == "ANULADO"]
+    nuevas = [c for c in cuotas if c["id"] not in ids_antes]
+    assert len(anuladas) == 3 and len(nuevas) == 3
+    assert {c["id"] for c in anuladas} == ids_antes
+    assert all(c["motivo_anulacion"] == "Cambio de arancel" for c in anuladas)
+    assert all(c["monto_total"] == 40000 and c["estado"] == "PENDIENTE" for c in nuevas)
+    assert [c["periodo"] for c in nuevas] == [c["periodo"] for c in anuladas]
+    ids = [c["id"] for c in nuevas]
+    assert set(db.scalars(select(Cargo.arancel_id).where(Cargo.id.in_(ids)))) == {3}
+
+
+def test_cambio_de_arancel_no_toca_cuotas_pagadas_ni_parciales(client, h_secretario):
+    datos = datos_socio(fecha_ingreso=_ingreso_hace_dos_meses())
+    socio = client.post("/socios", json=datos, headers=h_secretario).json()
+    pagar_seguro(client, h_secretario, socio["id"])
+    c1, c2, c3 = _cuotas(client, h_secretario, socio["id"])
+    r = cobrar(client, h_secretario, socio["id"],
+               [{"cargo_id": c1["id"]}, {"cargo_id": c2["id"], "monto_nominal": 20000}],
+               [{"metodo_pago_id": 1, "monto": 65000}])
+    assert r.status_code == 201, r.text
+
+    _cambiar_arancel(client, h_secretario, {**datos, "id": socio["id"]}, 3)
+
+    por_id = {c["id"]: c for c in _cuotas(client, h_secretario, socio["id"])}
+    assert (por_id[c1["id"]]["estado"], por_id[c1["id"]]["monto_total"]) == ("PAGADO", 45000)
+    assert (por_id[c2["id"]]["estado"], por_id[c2["id"]]["monto_total"]) == ("PARCIAL", 45000)
+    assert por_id[c3["id"]]["estado"] == "ANULADO"
+    nuevas = [c for i, c in por_id.items() if i not in (c1["id"], c2["id"], c3["id"])]
+    assert [(c["periodo"], c["monto_total"]) for c in nuevas] == [(c3["periodo"], 40000)]
+
+
+def test_cambio_a_beca_genera_cuotas_pagadas(client, h_secretario, socio):
+    _cambiar_arancel(client, h_secretario, {**datos_socio(), "id": socio["id"]}, 2)  # Beca
+    vieja, nueva = _cuotas(client, h_secretario, socio["id"])
+    assert vieja["estado"] == "ANULADO"
+    assert (nueva["estado"], nueva["monto_total"], nueva["arancel_id"]) == ("PAGADO", 0, 2)
+
+
+def test_editar_sin_cambiar_arancel_no_anula_cuotas(client, h_secretario, socio):
+    r = client.put(f"/socios/{socio['id']}", json=datos_socio(telefono="381 444"), headers=h_secretario)
+    assert r.status_code == 200, r.text
+    assert [c["estado"] for c in _cuotas(client, h_secretario, socio["id"])] == ["PENDIENTE"]
+
+
+def test_las_cuotas_guardan_el_arancel_y_el_seguro_no(client, h_secretario, socio):
+    e = client.get(f"/socios/{socio['id']}/estado-cuenta", headers=h_secretario).json()
+    assert {c["tipo"]: c["arancel_id"] for c in e["cargos"]} == {"CUOTA": 1, "SEGURO": None}
+
+
+def test_cuota_adelantada_guarda_el_arancel_del_socio(client, h_secretario):
+    socio = client.post("/socios", json=datos_socio(arancel_id=3), headers=h_secretario).json()
+    r = client.post("/cargos/cuota-adelantada", json={"socio_id": socio["id"], "periodo": "2027-01"},
+                    headers=h_secretario)
+    assert r.status_code == 200, r.text
+    assert (r.json()["arancel_id"], r.json()["monto_total"]) == (3, 40000)

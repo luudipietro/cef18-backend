@@ -55,7 +55,7 @@ def generar_cuota(db: Session, socio: Socio, periodo: str) -> tuple[Cargo, bool]
     monto = socio.arancel.monto
     cargo = Cargo(socio_id=socio.id, producto_id=prod.id, periodo=periodo,
                   detalle=f"Cuota social · {nombre_periodo(periodo)}", monto_total=monto,
-                  estado=EstadoCargo.PAGADO if monto == 0 else EstadoCargo.PENDIENTE)
+                  estado=EstadoCargo.PAGADO if monto == 0 else EstadoCargo.PENDIENTE, arancel_id=socio.arancel_id)
     db.add(cargo)
     db.flush()
     return cargo, True
@@ -111,6 +111,26 @@ def cambiar_modalidad_seguro(db: Session, socio: Socio, nueva: ModalidadSeguro, 
     socio.modalidad_seguro = nueva
     db.flush()
     generar_seguro(db, socio)
+
+
+def cambiar_arancel(db: Session, socio: Socio, nuevo_arancel_id: int, usuario: Usuario) -> int:
+    """Regla 9: al cambiar el arancel, las cuotas PENDIENTES se anulan y se regeneran con el arancel nuevo.
+
+    Las PARCIALES y PAGADAS no se tocan. Devuelve cuántas cuotas se regeneraron.
+    """
+    if socio.arancel_id == nuevo_arancel_id:
+        return 0
+    pendientes = db.scalars(select(Cargo).join(Producto, Producto.id == Cargo.producto_id).where(
+        Cargo.socio_id == socio.id, Producto.tipo == TipoProducto.CUOTA,
+        Cargo.estado == EstadoCargo.PENDIENTE).order_by(Cargo.periodo)).unique().all()
+    for c in pendientes:
+        _anular(c, "Cambio de arancel", usuario)
+    socio.arancel_id = nuevo_arancel_id
+    db.flush()          # la sesión no hace autoflush: generar_cuota tiene que ver las cuotas ya anuladas
+    db.refresh(socio)   # recarga socio.arancel: generar_cuota toma su monto
+    for c in pendientes:
+        generar_cuota(db, socio, c.periodo)
+    return len(pendientes)
 
 
 def generar_cuotas_mensuales(db: Session, periodo: str) -> tuple[int, int]:

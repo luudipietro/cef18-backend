@@ -24,7 +24,7 @@ def socio_out(s: Socio) -> SocioOut:
 def cargo_out(c: Cargo) -> CargoOut:
     return CargoOut(id=c.id, periodo=c.periodo, detalle=c.detalle, tipo=c.producto.tipo.value,
                     monto_total=c.monto_total, monto_aplicado=c.monto_aplicado, saldo=c.saldo, estado=c.estado,
-                    fecha_generacion=c.fecha_generacion, motivo_anulacion=c.motivo_anulacion)
+                    fecha_generacion=c.fecha_generacion, motivo_anulacion=c.motivo_anulacion, arancel_id=c.arancel_id)
 
 
 @router.get("", response_model=list[SocioResumen])

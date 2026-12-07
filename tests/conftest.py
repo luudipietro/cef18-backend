@@ -34,7 +34,8 @@ def db():
     s = TestSession()
     s.add_all([Categoria(nombre="Cat. 2014", anio_referencia=2014),
                Categoria(nombre="Cat. 2015", anio_referencia=2015)])
-    s.add_all([Arancel(nombre="Completa", monto=Decimal(45000)), Arancel(nombre="Beca", monto=Decimal(0))])
+    s.add_all([Arancel(nombre="Completa", monto=Decimal(45000)), Arancel(nombre="Beca", monto=Decimal(0)),
+               Arancel(nombre="2 Hermanos", monto=Decimal(40000))])  # ids 1, 2 y 3
     s.add_all([
         Producto(nombre="Cuota social", tipo=TipoProducto.CUOTA),
         Producto(nombre="Seguro anual", tipo=TipoProducto.SEGURO, precio_base=Decimal(50000),
