@@ -51,6 +51,24 @@ def test_saldo_con_fondo_efectivo_otros_medios_y_egresos(client, h_secretario):
     assert c["otros_medios"] == [{"metodo": "Transferencia", "cantidad": 1, "total": 20000}]
     assert [m["tipo"] for m in c["movimientos"]] == ["COBRO", "EGRESO"]
     assert c["movimientos"][0]["detalle"] == "Parte en efectivo"
+    # La lista de cobros del día muestra cada concepto con su socio, categoría y forma de pago (todos los medios).
+    [fila] = c["cobros"]
+    assert (fila["socio"], fila["importe"], fila["metodos"], fila["efectivo"], fila["estado"]) == \
+        ("PÉREZ, Tomás", 50000, "Efectivo + Transferencia", False, "VIGENTE")
+    assert fila["concepto"].startswith("Seguro") and fila["categoria"].startswith("Cat.")
+
+
+def test_cobros_del_dia_una_fila_por_concepto_y_por_transferencia(client, h_secretario):
+    socio, seguro = socio_y_seguro(client, h_secretario)
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    cuota = next(c for c in p.values() if c["tipo"] == "CUOTA")
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": seguro["id"]}, {"cargo_id": cuota["id"]}],
+               [{"metodo_pago_id": 2, "monto": 50000 + cuota["saldo"]}])
+    assert r.status_code == 201, r.text   # por transferencia no hace falta abrir la caja
+    c = caja(client, h_secretario)
+    assert c["movimientos"] == [] and c["ingresos"] == 0
+    assert [f["concepto_orden"][0] for f in c["cobros"]] == ["0", "1"]   # seguro primero, después la cuota
+    assert {f["metodos"] for f in c["cobros"]} == {"Transferencia"}
 
 
 def test_abrir_dos_veces_no(client, h_secretario):

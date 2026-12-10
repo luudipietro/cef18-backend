@@ -112,16 +112,39 @@ def _cambios_posteriores(db: Session, fecha: date, caja: Caja, cobros: list[Cobr
     return sorted(cambios, key=lambda c: c["fecha_hora"])
 
 
+def _lineas_del_cobro(c: Cobro) -> list[dict]:
+    """Una fila por cada cargo que cancela el cobro, como en la hoja «Pagos» de la planilla: socio, categoría,
+    concepto, importe y la forma de pago del cobro (todos los medios, no solo el efectivo)."""
+    socio = c.socio
+    metodos = " + ".join(p.metodo.nombre for p in c.pagos)
+    filas = []
+    for x in c.lineas:
+        cargo = x.cargo
+        es_cuota = cargo.periodo is not None
+        filas.append({
+            "cobro_id": c.id, "fecha_hora": c.fecha_hora, "socio_id": socio.id, "socio": socio.persona.nombre_completo,
+            "numero_socio": socio.numero_socio, "categoria": socio.categoria.nombre,
+            "categoria_orden": socio.categoria.anio_referencia, "concepto": cargo.detalle,
+            # Para ordenar por concepto: primero el seguro y después las cuotas, por mes.
+            "concepto_orden": f"{'1' if es_cuota else '0'}-{cargo.periodo or ''}-{cargo.detalle}",
+            "importe": x.monto_cobrado, "metodos": metodos,
+            "efectivo": all(p.metodo.es_efectivo for p in c.pagos),
+            "estado": c.estado.value, "usuario": _nombre(c.usuario)})
+    return filas
+
+
 def dia(db: Session, fecha: date) -> dict:
     caja = caja_de(db, fecha)
     cobros = _cobros_del_dia(db, fecha)
     egresos = _egresos_del_dia(db, fecha)
 
     movimientos: list[dict] = []
+    lineas: list[dict] = []
     otros: dict[str, dict] = {}
     ingresos = Decimal(0)
     for c in cobros:
         vigente = c.estado == EstadoCobro.VIGENTE
+        lineas.extend(_lineas_del_cobro(c))
         for p in c.pagos:
             if not p.metodo.es_efectivo and vigente:
                 o = otros.setdefault(p.metodo.nombre, {"metodo": p.metodo.nombre, "cantidad": 0, "total": Decimal(0)})
@@ -161,7 +184,7 @@ def dia(db: Session, fecha: date) -> dict:
         "fecha": fecha, "es_hoy": fecha == hoy_club(), "estado": caja.estado.value if caja else "SIN_ABRIR",
         "fondo_inicial": fondo, "ingresos": ingresos, "egresos": egresado, "saldo": saldo,
         "abierta_por": _nombre(caja.abridor) if caja else None, "fecha_apertura": caja.fecha_apertura if caja else None,
-        "movimientos": movimientos, "otros_medios": sorted(otros.values(), key=lambda o: o["metodo"]),
+        "movimientos": movimientos, "cobros": lineas, "otros_medios": sorted(otros.values(), key=lambda o: o["metodo"]),
         "dias_sin_cerrar": [d for d in sin_cerrar if d != fecha],
         "cierre": None, "cambios_posteriores": [],
     }

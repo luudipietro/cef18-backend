@@ -275,7 +275,8 @@ def cuotas_de(db: Session, liq: Liquidacion) -> list[dict]:
         s = socios[c.socio_id]
         unitario = unitarios.get(c.arancel_id, Decimal(0))
         salida.append({"cargo_id": c.cargo_id, "socio_id": s.id, "numero_socio": s.numero_socio,
-                       "socio": s.persona.nombre_completo, "categoria": categorias[c.categoria_id],
+                       "socio": s.persona.nombre_completo, "categoria_id": c.categoria_id,
+                       "categoria": categorias[c.categoria_id],
                        "arancel": aranceles[c.arancel_id], "periodo": c.periodo, "valor": c.valor,
                        "cobrado": c.cobrado, "fecha_ultimo_cobro": c.fecha_ultimo_cobro,
                        "importe": importe_cuota(unitario, c)})
