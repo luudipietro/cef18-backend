@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     # RN-11 (confirmada por el club): no cobrar la cuota sin el seguro pagado (basta la 1ª cuota).
     seguro_antes_que_cuota: bool = True
+    # RN-20: las cuotas sociales se cobran en orden (no se cobra noviembre con octubre sin pagar ni anular).
+    cuotas_en_orden: bool = True
 
     seed_admin_password: str = "Admin.cef18"
     seed_secretario_password: str = "Secre.cef18"

@@ -55,6 +55,7 @@ class CargoOut(Esquema):
     saldo: Dinero
     estado: EstadoCargo
     fecha_generacion: datetime
+    arancel_id: int | None
     motivo_anulacion: str | None
 
 

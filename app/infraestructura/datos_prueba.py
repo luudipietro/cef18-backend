@@ -19,8 +19,8 @@ from app.aplicacion import cargos as svc_cargos
 from app.aplicacion import cobros as svc_cobros
 from app.aplicacion import socios as svc_socios
 from app.aplicacion.dto import CobroIn, LineaCobroIn, PagoIn, SocioCrear
-from app.dominio import (Arancel, Cargo, Categoria, Cobro, CobroCargo, CobroMetodoPago, MetodoPago, ModalidadSeguro,
-                         Persona, Profesor, Rol, Socio, TipoProducto, Usuario)
+from app.dominio import (Arancel, Cargo, Categoria, Cobro, CobroCargo, CobroMetodoPago, Liquidacion, MetodoPago,
+                         ModalidadSeguro, Persona, Profesor, Rol, Socio, TipoProducto, Usuario)
 from app.infraestructura.db import SessionLocal
 
 D = Decimal
@@ -176,7 +176,14 @@ def borrar(db: Session) -> int:
         print("No hay datos de prueba.")
         return 0
     cobros = list(db.scalars(select(Cobro.id).where(Cobro.socio_id.in_(ids))))
+    liquidadas = sorted({f"{l.periodo:%m/%Y}" for l in db.scalars(
+        select(Liquidacion).join(Cargo, Cargo.liquidacion_id == Liquidacion.id).where(Cargo.socio_id.in_(ids)))})
+    if liquidadas:
+        print(f"Hay cuotas de prueba en liquidaciones cerradas ({', '.join(liquidadas)}). Anulá esas "
+              "liquidaciones desde el sistema antes de borrar los datos de prueba.")
+        return 1
     print(f"Se van a borrar {len(ids)} socios de prueba y sus {len(cobros)} cobros.")
+    print("Si hay una liquidación en borrador, recalculala después de borrar.")
     if input("Escribí SI para continuar: ").strip() != "SI":
         print("Cancelado.")
         return 1

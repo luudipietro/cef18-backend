@@ -71,11 +71,13 @@ def actualizar(db: Session, socio_id: int, datos: SocioActualizar, usuario: Usua
     for c in CAMPOS_PERSONA:
         setattr(socio.persona, c, getattr(datos, c))
     socio.categoria_id = datos.categoria_id
-    socio.arancel_id = datos.arancel_id
+    svc_cargos.cambiar_arancel(db, socio, datos.arancel_id, usuario)
     socio.adulto_nombre = datos.adulto_nombre
     socio.adulto_telefono = datos.adulto_telefono
     if datos.modalidad_seguro is not None:
         svc_cargos.cambiar_modalidad_seguro(db, socio, datos.modalidad_seguro, usuario)
+    if datos.fecha_ingreso is not None:
+        svc_cargos.cambiar_fecha_ingreso(db, socio, datos.fecha_ingreso, usuario)
     db.commit()
     db.refresh(socio)
     return socio

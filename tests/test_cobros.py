@@ -197,7 +197,8 @@ def test_regla_del_seguro_se_puede_desactivar(client, h_secretario, socio, sin_r
 
 
 def test_configuracion_expone_la_regla(client, h_secretario):
-    assert client.get("/configuracion", headers=h_secretario).json() == {"seguro_antes_que_cuota": True}
+    assert client.get("/configuracion", headers=h_secretario).json() == {"seguro_antes_que_cuota": True,
+                                                                                      "cuotas_en_orden": True}
 
 
 def test_cuota_anulada_se_puede_volver_a_generar(client, h_secretario, socio):
@@ -251,3 +252,35 @@ def test_encargado_de_pagos_no_anula_cobros(client, h_pagos, h_secretario, socio
     p, _ = pendientes(client, h_secretario, socio["id"])
     c = cobrar(client, h_secretario, socio["id"], [{"cargo_id": p[SEGURO]["id"]}], [{"metodo_pago_id": 1, "monto": 50000}])
     assert client.post(f"/cobros/{c.json()['cobro_id']}/anular", json={"motivo": "x" * 5}, headers=h_pagos).status_code == 403
+
+
+def test_las_cuotas_se_cobran_en_orden(client, h_secretario):
+    hoy = date.today()
+    ingreso = date(hoy.year - (hoy.month == 1), (hoy.month - 2) % 12 + 1, 1)  # mes anterior: dos cuotas
+    socio = client.post("/socios", json=datos_socio(fecha_ingreso=ingreso.isoformat()), headers=h_secretario).json()
+    pagar_seguro(client, h_secretario, socio["id"])
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    vieja, nueva = sorted((c for c in p.values() if c["tipo"] == "CUOTA"), key=lambda c: c["periodo"])
+
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": nueva["id"]}], [{"metodo_pago_id": 1, "monto": 45000}])
+    assert r.status_code == 422 and "en orden" in r.json()["detail"] and vieja["detalle"] in r.json()["detail"]
+    # Tampoco con la anterior pagada solo en parte
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": vieja["id"], "monto_nominal": 10000},
+                                                   {"cargo_id": nueva["id"]}], [{"metodo_pago_id": 1, "monto": 55000}])
+    assert r.status_code == 422
+    # Las dos juntas, completas: sí
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": vieja["id"]}, {"cargo_id": nueva["id"]}],
+               [{"metodo_pago_id": 1, "monto": 90000}])
+    assert r.status_code == 201, r.text
+
+
+def test_cuota_anterior_anulada_no_bloquea(client, h_secretario):
+    hoy = date.today()
+    ingreso = date(hoy.year - (hoy.month == 1), (hoy.month - 2) % 12 + 1, 1)
+    socio = client.post("/socios", json=datos_socio(fecha_ingreso=ingreso.isoformat()), headers=h_secretario).json()
+    pagar_seguro(client, h_secretario, socio["id"])
+    p, _ = pendientes(client, h_secretario, socio["id"])
+    vieja, nueva = sorted((c for c in p.values() if c["tipo"] == "CUOTA"), key=lambda c: c["periodo"])
+    client.post(f"/cargos/{vieja['id']}/anular", json={"motivo": "Lesión"}, headers=h_secretario)
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": nueva["id"]}], [{"metodo_pago_id": 1, "monto": 45000}])
+    assert r.status_code == 201, r.text

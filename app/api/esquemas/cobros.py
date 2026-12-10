@@ -1,7 +1,7 @@
 from datetime import datetime
 from pydantic import BaseModel, Field
 
-from app.aplicacion.dto import CobroIn, LineaCobroIn, PagoIn  # noqa: F401  (contrato de entrada)
+from app.aplicacion.dto import CambioFechaIn, CobroIn, LineaCobroIn, PagoIn  # noqa: F401  (contrato de entrada)
 from app.api.esquemas.comun import Dinero
 
 
@@ -18,6 +18,15 @@ class LineaComprobante(BaseModel):
 class PagoComprobante(BaseModel):
     metodo: str
     monto: Dinero
+
+
+class CambioFechaOut(BaseModel):
+    fecha_anterior: datetime
+    fecha_nueva: datetime
+    motivo: str
+    al_registrar: bool
+    usuario: str
+    fecha_hora: datetime
 
 
 class ComprobanteOut(BaseModel):
@@ -39,6 +48,22 @@ class ComprobanteOut(BaseModel):
     motivo_anulacion: str | None
     fecha_anulacion: datetime | None
     anulado_por: str | None
+    cambios_fecha: list[CambioFechaOut]
+
+
+class CobroResumen(BaseModel):
+    id: int
+    numero: str
+    fecha_hora: datetime
+    socio_id: int
+    numero_socio: int
+    socio: str
+    conceptos: str
+    metodos: str
+    monto_total: Dinero
+    estado: str
+    atendio: str
+    fecha_corregida: bool
 
 
 class GenerarMensualIn(BaseModel):

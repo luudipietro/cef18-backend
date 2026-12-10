@@ -12,6 +12,7 @@ class ArancelOut(Esquema):
     id: int
     nombre: str
     monto: Dinero
+    monto_profesor: Dinero
 
 
 class ProductoOut(Esquema):
