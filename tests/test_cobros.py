@@ -197,7 +197,7 @@ def test_regla_del_seguro_se_puede_desactivar(client, h_secretario, socio, sin_r
 
 
 def test_configuracion_expone_la_regla(client, h_secretario):
-    assert client.get("/configuracion", headers=h_secretario).json() == {"seguro_antes_que_cuota": True,
+    assert client.get("/configuracion", headers=h_secretario).json() == {"seguro_antes_que_cuota": True, "caja_exige_apertura": False,
                                                                                       "cuotas_en_orden": True}
 
 

@@ -1,4 +1,8 @@
 """Pruebas sobre una base PostgreSQL separada (cef18_test, creada por docker/init.sql)."""
+import os
+
+# La exigencia de abrir la caja antes de cobrar en efectivo se prueba aparte (test_caja.py)
+os.environ.setdefault("CAJA_EXIGE_APERTURA", "false")
 from datetime import date
 from decimal import Decimal
 

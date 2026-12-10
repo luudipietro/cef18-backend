@@ -11,7 +11,7 @@ from app.dominio.errores import NoEncontradoError, ReglaNegocioError
 from app.dominio import (Cargo, Cobro, CobroCambioFecha, CobroCargo, CobroMetodoPago, EstadoCargo, EstadoCobro,
                          Liquidacion, MetodoPago, Persona, Producto, Rol, Socio, TipoProducto, Usuario)
 from app.aplicacion.dto import CambioFechaIn, CobroIn
-from app.aplicacion.fechas import MINIMA, ZONA, a_hora_club, ahora
+from app.aplicacion.fechas import HORA_CLUB, MINIMA, ZONA, a_hora_club, ahora, hoy_club
 from app.aplicacion.numeros_letras import numero_a_letras
 from app.aplicacion.socios import _concepto_corto, _normalizada, _sin_tildes
 
@@ -22,7 +22,7 @@ def _redondear(v: Decimal) -> Decimal:
     return v.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def registrar_cobro(db: Session, datos: CobroIn, usuario: Usuario) -> Cobro:
+def registrar_cobro(db: Session, datos: CobroIn, usuario: Usuario, exigir_caja: bool = True) -> Cobro:
     socio = db.get(Socio, datos.socio_id)
     if socio is None:
         raise NoEncontradoError("Socio inexistente")
@@ -85,6 +85,11 @@ def registrar_cobro(db: Session, datos: CobroIn, usuario: Usuario) -> Cobro:
         cobro.pagos.append(CobroMetodoPago(metodo_pago_id=metodo.id, monto=monto))
     if suma_pagos != total:
         raise ReglaNegocioError(f"La suma de los métodos de pago ({suma_pagos}) no coincide con el total ({total})")
+    # Caja diaria: el efectivo de hoy entra en la caja de hoy, que tiene que estar abierta
+    hoy = datos.fecha_hora is None or a_hora_club(datos.fecha_hora).astimezone(HORA_CLUB).date() == hoy_club()
+    if exigir_caja and hoy and any(metodos[p.metodo_pago_id].es_efectivo for p in cobro.pagos if p.monto > 0):
+        from app.aplicacion.caja import exigir_caja_abierta_hoy
+        exigir_caja_abierta_hoy(db, "cobrar en efectivo")
 
     cobro.monto_total = total
     db.add(cobro)

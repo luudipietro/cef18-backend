@@ -85,7 +85,8 @@ def _cobrar(db: Session, socio: Socio, usuario: Usuario, cargos: list[Cargo], me
     pagos = [PagoIn(metodo_pago_id=m.id, monto=parte) for m in metodos[:-1]]
     pagos.append(PagoIn(metodo_pago_id=metodos[-1].id, monto=total - parte * (len(metodos) - 1)))
     return svc_cobros.registrar_cobro(db, CobroIn(socio_id=socio.id, lineas=lineas, pagos=pagos,
-                                                  observaciones=MARCA), usuario)
+                                                  observaciones=MARCA), usuario,
+                                      exigir_caja=False)  # se fecha después en otro día
 
 
 def _fechar(db: Session, cobro: Cobro | None, periodo: str) -> None:
