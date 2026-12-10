@@ -133,6 +133,41 @@ def cambiar_arancel(db: Session, socio: Socio, nuevo_arancel_id: int, usuario: U
     return len(pendientes)
 
 
+def cambiar_fecha_ingreso(db: Session, socio: Socio, nueva: date, usuario: Usuario) -> tuple[int, int]:
+    """Corrige la fecha de ingreso. Devuelve (cuotas generadas, cuotas anuladas).
+
+    Hacia atrás: genera las cuotas de los meses que faltaban, desde el mes nuevo hasta el anterior al ingreso que
+    tenía (no repone las que fueron anuladas a propósito). Hacia adelante: anula, con motivo, las cuotas PENDIENTES
+    de los meses anteriores al nuevo; las que tienen pagos no se tocan.
+    """
+    anterior = socio.fecha_ingreso
+    if nueva == anterior:
+        return 0, 0
+    socio.fecha_ingreso = nueva
+    nuevo_p, viejo_p = periodo_de(nueva), periodo_de(anterior)
+    if nuevo_p == viejo_p:
+        return 0, 0
+    prod = producto_activo(db, TipoProducto.CUOTA)
+    cuotas = db.scalars(select(Cargo).where(Cargo.socio_id == socio.id, Cargo.producto_id == prod.id)).unique().all()
+    existentes = {c.periodo for c in cuotas}
+    generadas = anuladas = 0
+    if nuevo_p < viejo_p:
+        for periodo in periodos_entre(nueva, anterior):
+            if periodo != viejo_p and periodo not in existentes:
+                generar_cuota(db, socio, periodo)
+                generadas += 1
+    else:
+        for c in cuotas:
+            if c.periodo < nuevo_p and c.estado == EstadoCargo.PENDIENTE:
+                _anular(c, f"Cambio de la fecha de ingreso al {nueva:%d/%m/%Y}", usuario)
+                anuladas += 1
+        db.flush()
+        if nuevo_p not in existentes:  # ingreso futuro: como en el alta, se genera la cuota de ese mes
+            generar_cuota(db, socio, nuevo_p)
+            generadas += 1
+    return generadas, anuladas
+
+
 def generar_cuotas_mensuales(db: Session, periodo: str) -> tuple[int, int]:
     """Genera la cuota del período para todos los socios activos. Devuelve (creadas, ya existentes)."""
     creadas = existentes = 0
@@ -142,6 +177,18 @@ def generar_cuotas_mensuales(db: Session, periodo: str) -> tuple[int, int]:
         existentes += not creado
     db.commit()
     return creadas, existentes
+
+
+def regenerar_con_monto(db: Session, cargo: Cargo, monto: Decimal, motivo: str, usuario: Usuario) -> Cargo:
+    """Anula un cargo PENDIENTE y genera uno igual con otro monto (cambio de precios). Con monto 0, nace PAGADO."""
+    _anular(cargo, motivo, usuario)
+    db.flush()  # el índice uq_cuota_vigente exige que la cuota anterior ya figure anulada
+    nuevo = Cargo(socio_id=cargo.socio_id, producto_id=cargo.producto_id, periodo=cargo.periodo,
+                  detalle=cargo.detalle, monto_total=monto, arancel_id=cargo.arancel_id,
+                  estado=EstadoCargo.PAGADO if monto == 0 else EstadoCargo.PENDIENTE)
+    db.add(nuevo)
+    db.flush()
+    return nuevo
 
 
 def _anular(cargo: Cargo, motivo: str, usuario: Usuario) -> None:

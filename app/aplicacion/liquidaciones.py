@@ -2,7 +2,7 @@
 
 - Se liquida por categoría y tipo de cuota (arancel): cada cuota vale el monto fijo del arancel con que se generó
   (`arancel.monto_profesor`); la categoría es la del socio al momento de liquidar.
-- Una cuota entra cuando queda PAGADA, en la liquidación cuyo día de cierre alcanza a su último cobro vigente.
+- Una cuota entra cuando queda PAGADA, en la liquidación cuyo rango (desde–hasta) incluye su último cobro vigente.
   Pagada en partes cuenta entera; el descuento se refleja: importe = unitario × cobrado / valor de la cuota.
 - Las becas (cuotas de $ 0, sin cobro) no entran. Una cuota se liquida una sola vez (cargo.liquidacion_id).
 """
@@ -15,12 +15,12 @@ from sqlalchemy import Date, cast, func, select, update
 from sqlalchemy.orm import Session
 
 from app.aplicacion.dto import LiquidacionGenerar
+from app.aplicacion.fechas import ZONA, hoy_club
 from app.aplicacion.profesores import profesores_por_categoria
 from app.dominio import (Arancel, Cargo, Categoria, Cobro, CobroCargo, EstadoCargo, EstadoCobro, EstadoLiquidacion,
                          Liquidacion, LiquidacionDetalle, Persona, Producto, Socio, TipoProducto, Usuario)
 from app.dominio.errores import NoEncontradoError, ReglaNegocioError
 
-ZONA = "America/Argentina/Tucuman"  # la fecha de un cobro es la del club, no la del servidor (UTC)
 CENT = Decimal("0.01")
 
 
@@ -45,8 +45,9 @@ class CuotaLiquidable:
     fecha_ultimo_cobro: date
 
 
-def _cuotas(db: Session, *, fecha_hasta: date | None = None, liquidacion_id: int | None = None) -> list[CuotaLiquidable]:
-    """Cuotas pendientes de liquidar hasta `fecha_hasta`, o las ya marcadas con `liquidacion_id`.
+def _cuotas(db: Session, *, fecha_desde: date | None = None, fecha_hasta: date | None = None,
+            liquidacion_id: int | None = None) -> list[CuotaLiquidable]:
+    """Cuotas pendientes de liquidar pagadas entre `fecha_desde` y `fecha_hasta`, o las marcadas con `liquidacion_id`.
 
     Es el único lugar donde se decide qué cuotas entran: lo usan el cálculo, el cierre y el detalle.
     """
@@ -67,6 +68,8 @@ def _cuotas(db: Session, *, fecha_hasta: date | None = None, liquidacion_id: int
         q = q.where(Cargo.liquidacion_id == liquidacion_id)
     else:
         q = q.where(Cargo.liquidacion_id.is_(None), fecha_ultimo <= fecha_hasta)
+        if fecha_desde is not None:
+            q = q.where(fecha_ultimo >= fecha_desde)
     return [CuotaLiquidable(*fila) for fila in db.execute(q.order_by(Cargo.periodo, Cargo.id)).all()]
 
 
@@ -78,7 +81,7 @@ def importe_cuota(unitario: Decimal, cuota: CuotaLiquidable) -> Decimal:
 
 def _calcular(db: Session, liq: Liquidacion) -> list[int]:
     """Rehace el detalle de un borrador. Devuelve los ids de las cuotas que entraron."""
-    cuotas = _cuotas(db, fecha_hasta=liq.fecha_hasta)
+    cuotas = _cuotas(db, fecha_desde=liq.fecha_desde, fecha_hasta=liq.fecha_hasta)
     unitarios = {a.id: a.monto_profesor for a in db.scalars(select(Arancel))}
     grupos: dict[tuple[int, int], list[CuotaLiquidable]] = defaultdict(list)
     for c in cuotas:
@@ -131,15 +134,19 @@ def generar_borrador(db: Session, datos: LiquidacionGenerar, usuario: Usuario) -
     if anterior is not None and datos.fecha_hasta <= anterior.fecha_hasta:
         raise ReglaNegocioError(f"El día de cierre tiene que ser posterior al de la liquidación anterior "
                                 f"({anterior.fecha_hasta:%d/%m/%Y}).")
-    liq = Liquidacion(periodo=periodo, fecha_hasta=datos.fecha_hasta, generada_por=usuario.id,
-                      estado=EstadoLiquidacion.BORRADOR, total=Decimal(0),
-                      fecha_desde=anterior.fecha_hasta + timedelta(days=1) if anterior else datos.fecha_hasta)
+    # Por defecto, desde el día siguiente al último cierre. La primera, sin «desde», toma el cobro más viejo.
+    desde = datos.fecha_desde or (anterior.fecha_hasta + timedelta(days=1) if anterior else None)
+    if desde is None:
+        fechas = [c.fecha_ultimo_cobro for c in _cuotas(db, fecha_hasta=datos.fecha_hasta)]
+        desde = min(fechas, default=datos.fecha_hasta)
+    if desde > datos.fecha_hasta:
+        raise ReglaNegocioError(f"El día de inicio ({desde:%d/%m/%Y}) no puede ser posterior al de cierre "
+                                f"({datos.fecha_hasta:%d/%m/%Y}).")
+    liq = Liquidacion(periodo=periodo, fecha_desde=desde, fecha_hasta=datos.fecha_hasta, generada_por=usuario.id,
+                      estado=EstadoLiquidacion.BORRADOR, total=Decimal(0))
     db.add(liq)
     db.flush()
     _calcular(db, liq)
-    if anterior is None:  # primera liquidación: desde el cobro más viejo que entra
-        fechas = [c.fecha_ultimo_cobro for c in _cuotas(db, fecha_hasta=liq.fecha_hasta)]
-        liq.fecha_desde = min(fechas, default=liq.fecha_hasta)
     db.commit()
     db.refresh(liq)
     return liq
@@ -164,7 +171,7 @@ def cerrar(db: Session, liquidacion_id: int, usuario: Usuario) -> Liquidacion:
     """Recalcula y marca las cuotas en la misma transacción: lo que se paga es exactamente lo que queda marcado."""
     liq = obtener(db, liquidacion_id)
     _exigir_borrador(liq)
-    if liq.fecha_hasta > date.today():
+    if liq.fecha_hasta > hoy_club():
         raise ReglaNegocioError(f"No se puede cerrar antes del día de cierre ({liq.fecha_hasta:%d/%m/%Y}).", 409)
     ids = _calcular(db, liq)
     if ids:
@@ -220,6 +227,12 @@ def detalle(db: Session, liq: Liquidacion) -> dict:
     sin_profe = [c["categoria"] for c in categorias.values() if not c["profesores"]]
     if sin_profe:
         advertencias.append(f"Categorías sin profesor asignado: {', '.join(sin_profe)}.")
+    if liq.estado == EstadoLiquidacion.BORRADOR:
+        afuera = len(_cuotas(db, fecha_hasta=liq.fecha_desde - timedelta(days=1)))
+        if afuera:
+            advertencias.append(f"Quedan {afuera} cuota{'s' if afuera > 1 else ''} pagada{'s' if afuera > 1 else ''} "
+                                f"antes del {liq.fecha_desde:%d/%m/%Y} sin liquidar: no entran en esta liquidación "
+                                "(para incluirlas, anulala y generala con un «desde» anterior).")
     return {"categorias": list(categorias.values()), "advertencias": advertencias}
 
 
@@ -228,7 +241,7 @@ def cuotas_de(db: Session, liq: Liquidacion) -> list[dict]:
     if liq.estado == EstadoLiquidacion.CERRADA:
         cuotas = _cuotas(db, liquidacion_id=liq.id)
     elif liq.estado == EstadoLiquidacion.BORRADOR:
-        cuotas = _cuotas(db, fecha_hasta=liq.fecha_hasta)
+        cuotas = _cuotas(db, fecha_desde=liq.fecha_desde, fecha_hasta=liq.fecha_hasta)
     else:
         return []
     unitarios = {d.arancel_id: d.monto_unitario for d in liq.detalles}

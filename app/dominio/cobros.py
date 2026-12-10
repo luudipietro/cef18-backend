@@ -3,7 +3,7 @@ import enum
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.dominio.base import Base, Dinero
@@ -34,6 +34,8 @@ class Cobro(Base):
     anulador = relationship("Usuario", foreign_keys=[anulado_por], lazy="joined")
     lineas: Mapped[list["CobroCargo"]] = relationship(back_populates="cobro", cascade="all, delete-orphan")
     pagos: Mapped[list["CobroMetodoPago"]] = relationship(back_populates="cobro", cascade="all, delete-orphan")
+    cambios_fecha: Mapped[list["CobroCambioFecha"]] = relationship(
+        back_populates="cobro", cascade="all, delete-orphan", order_by="CobroCambioFecha.id")
 
 
 class CobroCargo(Base):
@@ -65,3 +67,24 @@ class CobroMetodoPago(Base):
 
     cobro: Mapped[Cobro] = relationship(back_populates="pagos")
     metodo = relationship("MetodoPago", lazy="joined")
+
+
+class CobroCambioFecha(Base):
+    """Corrección de la fecha de un cobro (mal cargado o registrado otro día). Nunca se borra.
+
+    al_registrar = True: el cobro se registró directamente con otra fecha (fecha_anterior = momento de la carga).
+    """
+
+    __tablename__ = "cobro_cambio_fecha"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cobro_id: Mapped[int] = mapped_column(ForeignKey("cobro.id"), index=True)
+    fecha_anterior: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fecha_nueva: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    motivo: Mapped[str] = mapped_column(String(200))
+    al_registrar: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario.id"))
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    cobro: Mapped[Cobro] = relationship(back_populates="cambios_fecha")
+    usuario = relationship("Usuario", lazy="joined")

@@ -209,3 +209,46 @@ def test_cuota_adelantada_guarda_el_arancel_del_socio(client, h_secretario):
                     headers=h_secretario)
     assert r.status_code == 200, r.text
     assert (r.json()["arancel_id"], r.json()["monto_total"]) == (3, 40000)
+
+
+def _meses_atras(n: int, dia: int = 1) -> date:
+    hoy = date.today()
+    total = hoy.year * 12 + hoy.month - 1 - n
+    return date(total // 12, total % 12 + 1, dia)
+
+
+def _cambiar_ingreso(client, h, datos, socio_id, fecha: date):
+    r = client.put(f"/socios/{socio_id}", json={**datos, "fecha_ingreso": fecha.isoformat()}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["fecha_ingreso"] == fecha.isoformat()
+
+
+def test_ingreso_hacia_atras_genera_las_cuotas_que_faltaban(client, h_secretario):
+    datos = datos_socio(fecha_ingreso=_meses_atras(1).isoformat())
+    socio = client.post("/socios", json=datos, headers=h_secretario).json()
+    antes = _cuotas(client, h_secretario, socio["id"])
+    assert len(antes) == 2
+    # Una cuota anulada a propósito no se repone
+    client.post(f"/cargos/{antes[0]['id']}/anular", json={"motivo": "Lesión"}, headers=h_secretario)
+
+    _cambiar_ingreso(client, h_secretario, datos, socio["id"], _meses_atras(3, 20))
+    cuotas = _cuotas(client, h_secretario, socio["id"])
+    periodos = [c["periodo"] for c in cuotas if c["estado"] != "ANULADO"]
+    assert periodos == [f"{_meses_atras(n):%Y-%m}" for n in (3, 2, 0)]
+    assert len(cuotas) == 4  # 2 nuevas + la anulada + la del mes actual
+
+
+def test_ingreso_hacia_adelante_anula_las_pendientes_anteriores(client, h_secretario):
+    datos = datos_socio(fecha_ingreso=_meses_atras(2).isoformat())
+    socio = client.post("/socios", json=datos, headers=h_secretario).json()
+    pagar_seguro(client, h_secretario, socio["id"])
+    primera = _cuotas(client, h_secretario, socio["id"])[0]
+    r = cobrar(client, h_secretario, socio["id"], [{"cargo_id": primera["id"]}], [{"metodo_pago_id": 1, "monto": 45000}])
+    assert r.status_code == 201
+
+    _cambiar_ingreso(client, h_secretario, datos, socio["id"], _meses_atras(0))
+    cuotas = {c["periodo"]: c for c in _cuotas(client, h_secretario, socio["id"])}
+    assert cuotas[f"{_meses_atras(2):%Y-%m}"]["estado"] == "PAGADO"       # con pagos: no se toca
+    anulada = cuotas[f"{_meses_atras(1):%Y-%m}"]
+    assert anulada["estado"] == "ANULADO" and "fecha de ingreso" in anulada["motivo_anulacion"]
+    assert cuotas[f"{_meses_atras(0):%Y-%m}"]["estado"] == "PENDIENTE"

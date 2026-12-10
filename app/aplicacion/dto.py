@@ -1,5 +1,5 @@
 """Datos de entrada de los casos de uso (comandos). La capa API los recibe y los pasa a la aplicación."""
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
@@ -43,6 +43,8 @@ class SocioCrear(DatosSocio):
 class SocioActualizar(DatosSocio):
     # Si se informa y cambia, se rehacen los cargos del seguro (solo si todavía no tiene pagos)
     modalidad_seguro: ModalidadSeguro | None = None
+    # Si se informa y cambia: hacia atrás genera las cuotas que faltaban; hacia adelante anula las pendientes previas
+    fecha_ingreso: date | None = None
 
 
 class LineaCobroIn(BaseModel):
@@ -64,6 +66,31 @@ class CobroIn(BaseModel):
     lineas: list[LineaCobroIn] = Field(min_length=1)
     pagos: list[PagoIn] = Field(min_length=1)
     observaciones: str | None = None
+    # Cobro de otro día (no se cargó en el momento): se registra con esa fecha y el motivo queda guardado.
+    fecha_hora: datetime | None = None
+    motivo_fecha: str | None = Field(default=None, max_length=200)
+
+
+class CambioFechaIn(BaseModel):
+    fecha_hora: datetime   # sin zona horaria = hora del club
+    motivo: str = Field(min_length=3, max_length=200)
+
+
+class ArancelDatos(BaseModel):
+    nombre: str = Field(min_length=1, max_length=40)
+    monto: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    monto_profesor: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    activo: bool = True
+
+    @field_validator("nombre")
+    @classmethod
+    def limpiar(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class SeguroDatos(BaseModel):
+    precio_base: Decimal = Field(gt=0, max_digits=12, decimal_places=2)   # pago único
+    precio_cuota: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
 
 class UsuarioCrear(BaseModel):
@@ -139,4 +166,5 @@ class CerrarAsignacionIn(BaseModel):
 class LiquidacionGenerar(BaseModel):
     periodo: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")  # mes que se liquida, AAAA-MM
     fecha_hasta: date                                          # día de cierre: entran los cobros hasta ese día
+    fecha_desde: date | None = None                            # por defecto, el día siguiente al último cierre
 

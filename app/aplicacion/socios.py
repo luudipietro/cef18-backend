@@ -76,6 +76,8 @@ def actualizar(db: Session, socio_id: int, datos: SocioActualizar, usuario: Usua
     socio.adulto_telefono = datos.adulto_telefono
     if datos.modalidad_seguro is not None:
         svc_cargos.cambiar_modalidad_seguro(db, socio, datos.modalidad_seguro, usuario)
+    if datos.fecha_ingreso is not None:
+        svc_cargos.cambiar_fecha_ingreso(db, socio, datos.fecha_ingreso, usuario)
     db.commit()
     db.refresh(socio)
     return socio

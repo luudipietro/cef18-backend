@@ -231,3 +231,39 @@ def test_permisos_de_liquidaciones(client, h_secretario, h_admin, h_pagos):
     assert generar(client, h_secretario).status_code == 403
     assert generar(client, h_admin).status_code == 201
     assert [l["periodo"] for l in client.get("/liquidaciones", headers=h_pagos).json()] == [PERIODO]
+
+
+def test_liquidacion_desde_hasta_y_aviso_de_cuotas_afuera(client, h_secretario, h_pagos):
+    s1, c1 = socio_con_cuota(client, h_secretario, dni="45000001")
+    s2, c2 = socio_con_cuota(client, h_secretario, dni="45000002")
+    viejo = pagar(client, h_secretario, s1, c1)
+    pagar(client, h_secretario, s2, c2)
+    r = client.post(f"/cobros/{viejo['cobro_id']}/fecha",
+                    json={"fecha_hora": f"{HOY - timedelta(days=10)}T10:00:00", "motivo": "Pagó antes"},
+                    headers=h_secretario)
+    assert r.status_code == 200, r.text
+
+    r = client.post("/liquidaciones", json={"periodo": PERIODO, "fecha_desde": (HOY - timedelta(days=5)).isoformat(),
+                                            "fecha_hasta": HOY.isoformat()}, headers=h_pagos)
+    assert r.status_code == 201, r.text
+    liq = r.json()
+    assert liq["fecha_desde"] == (HOY - timedelta(days=5)).isoformat() and liq["cantidad_cuotas"] == 1
+    assert any("Quedan 1 cuota pagada antes del" in a for a in liq["advertencias"])
+    cuotas = client.get(f"/liquidaciones/{liq['id']}/cuotas", headers=h_pagos).json()
+    assert [c["socio_id"] for c in cuotas] == [s2["id"]]
+
+
+def test_el_desde_no_puede_ser_posterior_al_cierre(client, h_pagos):
+    r = client.post("/liquidaciones", json={"periodo": PERIODO, "fecha_desde": HOY.isoformat(),
+                                            "fecha_hasta": (HOY - timedelta(days=1)).isoformat()}, headers=h_pagos)
+    assert r.status_code == 422 and "posterior" in r.json()["detail"]
+
+
+def test_no_se_cambia_la_fecha_de_un_cobro_liquidado(client, h_secretario, h_pagos):
+    s, c = socio_con_cuota(client, h_secretario)
+    cobro = pagar(client, h_secretario, s, c)
+    cerrar(client, h_pagos, liquidar(client, h_pagos))
+    r = client.post(f"/cobros/{cobro['cobro_id']}/fecha",
+                    json={"fecha_hora": f"{HOY - timedelta(days=1)}T10:00:00", "motivo": "Prueba"},
+                    headers=h_secretario)
+    assert r.status_code == 409 and "liquidadas" in r.json()["detail"]

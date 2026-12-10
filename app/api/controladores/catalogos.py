@@ -43,4 +43,5 @@ def autorizantes(db: Session = Depends(get_db), _: Usuario = Depends(requiere(*C
 @router.get("/configuracion")
 def configuracion(_: Usuario = Depends(requiere(*TODOS))):
     """Reglas configurables que la Vista necesita conocer."""
-    return {"seguro_antes_que_cuota": get_settings().seguro_antes_que_cuota}
+    s = get_settings()
+    return {"seguro_antes_que_cuota": s.seguro_antes_que_cuota, "cuotas_en_orden": s.cuotas_en_orden}
