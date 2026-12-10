@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     seguro_antes_que_cuota: bool = True
     # RN-20: las cuotas sociales se cobran en orden (no se cobra noviembre con octubre sin pagar ni anular).
     cuotas_en_orden: bool = True
+    # Caja diaria: para cobrar en efectivo o cargar un egreso de hoy, la caja de hoy tiene que estar abierta.
+    caja_exige_apertura: bool = True
 
     seed_admin_password: str = "Admin.cef18"
     seed_secretario_password: str = "Secre.cef18"

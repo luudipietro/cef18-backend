@@ -43,9 +43,21 @@ class CategoriaLiquidacion(BaseModel):
     importe: Dinero
 
 
+class AdelantoLiquidacion(BaseModel):
+    id: int
+    fecha_hora: datetime
+    profesor_id: int
+    profesor: str
+    monto: Dinero
+    detalle: str | None
+
+
 class LiquidacionOut(LiquidacionResumen):
     categorias: list[CategoriaLiquidacion]
     advertencias: list[str]
+    adelantos: list[AdelantoLiquidacion]
+    total_adelantos: Dinero
+    neto: Dinero
     motivo_anulacion: str | None
     anulada_por: str | None
     fecha_anulacion: datetime | None

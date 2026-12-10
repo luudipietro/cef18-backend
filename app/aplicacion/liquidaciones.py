@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import Date, cast, func, select, update
 from sqlalchemy.orm import Session
 
+from app.aplicacion import caja as svc_caja
 from app.aplicacion.dto import LiquidacionGenerar
 from app.aplicacion.fechas import ZONA, hoy_club
 from app.aplicacion.profesores import profesores_por_categoria
@@ -181,6 +182,11 @@ def cerrar(db: Session, liquidacion_id: int, usuario: Usuario) -> Liquidacion:
         if marcadas != len(ids):
             db.rollback()
             raise ReglaNegocioError("Cambiaron los cobros mientras se cerraba la liquidación. Volvé a intentar.", 409)
+    # Los adelantos a profesores entregados hasta el día de cierre quedan descontados en esta liquidación
+    adelantos = [a.id for a in svc_caja.adelantos_a_descontar(db, liq.fecha_hasta)]
+    if not svc_caja.marcar_adelantos(db, liq.id, adelantos):
+        db.rollback()
+        raise ReglaNegocioError("Cambiaron los adelantos mientras se cerraba la liquidación. Volvé a intentar.", 409)
     liq.estado = EstadoLiquidacion.CERRADA
     liq.cerrada_por = usuario.id
     liq.fecha_cierre = datetime.now(UTC)
@@ -195,6 +201,7 @@ def anular(db: Session, liquidacion_id: int, motivo: str, usuario: Usuario) -> L
     if liq.estado == EstadoLiquidacion.ANULADA:
         raise ReglaNegocioError("La liquidación ya está anulada", 409)
     db.execute(update(Cargo).where(Cargo.liquidacion_id == liq.id).values(liquidacion_id=None))
+    svc_caja.liberar_adelantos(db, liq.id)
     liq.estado = EstadoLiquidacion.ANULADA
     liq.motivo_anulacion = motivo.strip()
     liq.anulada_por = usuario.id
@@ -233,7 +240,21 @@ def detalle(db: Session, liq: Liquidacion) -> dict:
             advertencias.append(f"Quedan {afuera} cuota{'s' if afuera > 1 else ''} pagada{'s' if afuera > 1 else ''} "
                                 f"antes del {liq.fecha_desde:%d/%m/%Y} sin liquidar: no entran en esta liquidación "
                                 "(para incluirlas, anulala y generala con un «desde» anterior).")
-    return {"categorias": list(categorias.values()), "advertencias": advertencias}
+    # Adelantos a profesores (caja diaria): se descuentan del total a pagar
+    if liq.estado == EstadoLiquidacion.CERRADA:
+        movimientos = svc_caja.adelantos_descontados(db, liq.id)
+    elif liq.estado == EstadoLiquidacion.BORRADOR:
+        movimientos = svc_caja.adelantos_a_descontar(db, liq.fecha_hasta)
+    else:
+        movimientos = []
+    adelantos = [{"id": m.id, "fecha_hora": m.fecha_hora, "profesor_id": m.profesor_id,
+                  "profesor": m.profesor.persona.nombre_completo, "monto": m.monto, "detalle": m.detalle}
+                 for m in movimientos]
+    total_adelantos = sum((m.monto for m in movimientos), Decimal(0))
+    if total_adelantos > liq.total:
+        advertencias.append("Los adelantos superan el total de la liquidación: el neto a pagar queda negativo.")
+    return {"categorias": list(categorias.values()), "advertencias": advertencias, "adelantos": adelantos,
+            "total_adelantos": total_adelantos, "neto": liq.total - total_adelantos}
 
 
 def cuotas_de(db: Session, liq: Liquidacion) -> list[dict]:

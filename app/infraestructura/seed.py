@@ -79,7 +79,7 @@ def cargar_socios(db: Session, admin: Usuario, secretario: Usuario) -> None:
             metodo = transferencia if rnd.random() < 0.3 else efectivo
             cobro = svc_cobros.registrar_cobro(db, CobroIn(
                 socio_id=socio.id, lineas=[LineaCobroIn(cargo_id=cargo.id)],
-                pagos=[PagoIn(metodo_pago_id=metodo.id, monto=total)]), secretario)
+                pagos=[PagoIn(metodo_pago_id=metodo.id, monto=total)]), secretario, exigir_caja=False)
             mes = int(cargo.periodo[5:7]) if cargo.periodo else ingreso.month
             dia = ingreso.day if not cargo.periodo else rnd.randint(1, 15)
             cobro.fecha_hora = datetime(hoy.year, mes, min(dia, 28), rnd.randint(9, 14), rnd.randint(0, 59),

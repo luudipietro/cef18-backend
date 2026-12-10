@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.dominio import ModalidadSeguro, Rol
+from app.dominio import ConceptoEgreso, ModalidadSeguro, Rol
 
 
 class DatosSocio(BaseModel):
@@ -74,6 +74,24 @@ class CobroIn(BaseModel):
 class CambioFechaIn(BaseModel):
     fecha_hora: datetime   # sin zona horaria = hora del club
     motivo: str = Field(min_length=3, max_length=200)
+
+
+class AperturaCajaIn(BaseModel):
+    fondo_inicial: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class EgresoIn(BaseModel):
+    concepto: ConceptoEgreso
+    monto: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    fecha: date | None = None          # por defecto hoy; un día anterior para un egreso olvidado
+    detalle: str | None = Field(default=None, max_length=200)
+    profesor_id: int | None = None     # obligatorio en un adelanto
+    socio_id: int | None = None        # obligatorio en una devolución
+
+
+class CierreCajaIn(BaseModel):
+    efectivo_contado: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    observacion: str | None = Field(default=None, max_length=300)
 
 
 class ArancelDatos(BaseModel):
