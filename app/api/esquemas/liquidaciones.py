@@ -68,6 +68,7 @@ class CuotaLiquidada(BaseModel):
     socio_id: int
     numero_socio: int
     socio: str
+    categoria_id: int
     categoria: str
     arancel: str
     periodo: str

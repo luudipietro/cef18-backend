@@ -22,6 +22,24 @@ class MovimientoOut(BaseModel):
     fecha_registro: datetime | None  # egreso cargado otro día (olvidado)
 
 
+class CobroDelDia(BaseModel):
+    """Una fila por cargo cobrado en el día (todos los medios de pago)."""
+    cobro_id: int
+    fecha_hora: datetime
+    socio_id: int
+    socio: str
+    numero_socio: int
+    categoria: str
+    categoria_orden: int | None
+    concepto: str
+    concepto_orden: str
+    importe: Dinero
+    metodos: str
+    efectivo: bool                 # todo el cobro fue en efectivo
+    estado: str
+    usuario: str | None
+
+
 class OtroMedio(BaseModel):
     metodo: str
     cantidad: int
@@ -56,6 +74,7 @@ class CajaDiaOut(BaseModel):
     abierta_por: str | None
     fecha_apertura: datetime | None
     movimientos: list[MovimientoOut]
+    cobros: list[CobroDelDia]
     otros_medios: list[OtroMedio]
     dias_sin_cerrar: list[date]
     cierre: CierreOut | None
