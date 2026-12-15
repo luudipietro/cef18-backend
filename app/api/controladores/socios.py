@@ -29,7 +29,7 @@ def cargo_out(c: Cargo) -> CargoOut:
 
 @router.get("", response_model=list[SocioResumen])
 def buscar(q: str = "", activos: bool = True, con_deuda: bool = False, categoria_id: int | None = None,
-           limite: int = Query(30, le=100), orden: str = Query("apellido", pattern="^(apellido|categoria|numero)$"),
+           limite: int | None = Query(None, ge=1), orden: str = Query("apellido", pattern="^(apellido|categoria|numero)$"),
            db: Session = Depends(get_db), _: Usuario = Depends(requiere(*TODOS))):
     return svc.buscar(db, q, activos, con_deuda, categoria_id, limite, orden)
 
