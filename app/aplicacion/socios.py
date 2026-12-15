@@ -153,8 +153,11 @@ ORDENES = ("apellido", "categoria", "numero")
 
 
 def buscar(db: Session, q: str, solo_activos: bool = True, con_deuda: bool = False,
-           categoria_id: int | None = None, limite: int = 30, orden: str = "apellido") -> list[dict]:
-    """Búsqueda incremental: por DNI si se escriben números, si no por apellido/nombre."""
+           categoria_id: int | None = None, limite: int | None = None, orden: str = "apellido") -> list[dict]:
+    """Búsqueda incremental: por DNI si se escriben números, si no por apellido/nombre.
+
+    Sin `limite` devuelve todos los que coinciden. El filtro de deuda va en la consulta, así revisa a todos.
+    """
     q = " ".join(q.split())
     consulta = select(Socio).join(Persona, Persona.id == Socio.id)
     if q:
@@ -171,29 +174,31 @@ def buscar(db: Session, q: str, solo_activos: bool = True, con_deuda: bool = Fal
         consulta = consulta.where(Socio.activo)
     if categoria_id:
         consulta = consulta.where(Socio.categoria_id == categoria_id)
+    if con_deuda:
+        consulta = consulta.where(Socio.id.in_(
+            select(Cargo.socio_id).where(Cargo.estado.in_([EstadoCargo.PENDIENTE, EstadoCargo.PARCIAL]))))
+    # Sin tildes ni mayúsculas: si no, "Álvarez" queda después de la Z
+    alfabetico = (_normalizada(Persona.apellido), _normalizada(Persona.nombre), Socio.id)
     if orden == "categoria":
         consulta = consulta.join(Categoria, Categoria.id == Socio.categoria_id).order_by(
-            Categoria.anio_referencia, Persona.apellido, Persona.nombre)
+            Categoria.anio_referencia, *alfabetico)
     elif orden == "numero":
         consulta = consulta.order_by(Socio.numero_socio)
     else:
-        consulta = consulta.order_by(Persona.apellido, Persona.nombre)
-    consulta = consulta.limit(200 if con_deuda else limite)
-    socios = list(db.scalars(consulta).unique())
+        consulta = consulta.order_by(*alfabetico)
+    socios = list(db.scalars(consulta.limit(limite)).unique())
     ids = [s.id for s in socios]
     temporadas = _temporadas(db, ids, date.today().year)
     deudas = _deudas(db, ids)
     seguros = _seguros(db, ids)
     salida = []
     for s in socios:
-        if con_deuda and deudas[s.id] <= 0:
-            continue
         salida.append({"id": s.id, "numero_socio": s.numero_socio, "dni": s.persona.dni,
                        "nombre": s.persona.nombre, "apellido": s.persona.apellido,
                        "categoria": s.categoria.nombre, "arancel": s.arancel.nombre, "activo": s.activo,
                        "deuda": deudas[s.id], "temporada": temporadas[s.id],
                        "seguro_pagadas": seguros[s.id][0], "seguro_cuotas": seguros[s.id][1]})
-    return salida[:limite]
+    return salida
 
 
 def estado_cuenta(db: Session, socio_id: int, anio: int | None = None) -> dict:

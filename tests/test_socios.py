@@ -2,7 +2,7 @@ from datetime import date
 
 from sqlalchemy import select
 
-from app.dominio import Cargo
+from app.dominio import Cargo, Persona, Socio
 from tests.conftest import cobrar, datos_socio, pagar_seguro
 
 
@@ -53,6 +53,29 @@ def test_busqueda_por_apellido_y_por_dni(client, h_secretario, socio):
     assert [s["dni"] for s in por_dni] == ["45123456"]
     assert por_dni[0]["deuda"] == 95000
     assert len(por_dni[0]["temporada"]) == 12
+
+
+def test_busqueda_devuelve_a_todos_y_revisa_la_deuda_de_todos(client, db, h_secretario, socio):
+    """Con cientos de socios no se corta la lista, y «con deuda» encuentra al último por orden alfabético."""
+    for i in range(210):
+        p = Persona(dni=str(60000000 + i), nombre="Al", apellido=f"Abad{i:03d}")
+        db.add(p)
+        db.flush()
+        db.add(Socio(id=p.id, numero_socio=1000 + i, fecha_ingreso=date.today(), categoria_id=1, arancel_id=1))
+    db.commit()
+    todos = client.get("/socios", headers=h_secretario).json()
+    assert len(todos) == 211
+    assert len(client.get("/socios", params={"limite": 8}, headers=h_secretario).json()) == 8
+    deudores = client.get("/socios", params={"con_deuda": True}, headers=h_secretario).json()
+    assert [s["id"] for s in deudores] == [socio["id"]]
+    assert deudores[0]["deuda"] == 95000
+
+
+def test_orden_alfabetico_sin_distinguir_tildes(client, h_secretario, socio):
+    for dni, apellido in (("47000001", "Zárate"), ("47000002", "Álvarez"), ("47000003", "benítez")):
+        client.post("/socios", json=datos_socio(dni=dni, apellido=apellido), headers=h_secretario)
+    lista = client.get("/socios", headers=h_secretario).json()
+    assert [s["apellido"] for s in lista] == ["Álvarez", "benítez", "Pérez", "Zárate"]
 
 
 def test_modificacion_cambia_arancel(client, h_secretario, socio):
