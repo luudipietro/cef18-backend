@@ -19,7 +19,8 @@ from app.infraestructura.db import get_db
 router = APIRouter(prefix="/reportes", tags=["Reportes"])
 todos = requiere(*TODOS)
 finanzas = requiere(Rol.ENCARGADO_PAGOS, Rol.ADMIN)
-MES = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="AAAA-MM")
+AGRUPAR = Query("cierre", pattern="^(cierre|mes|total)$",
+                description="cierre: períodos de cierre de liquidación · mes: meses calendario · total: todo el rango")
 
 
 @router.get("/periodos", response_model=list[PeriodoOut])
@@ -47,14 +48,14 @@ def planilla_categorias(categoria_id: int | None = None, anio: int | None = Quer
 
 
 @router.get("/cuotas", response_model=CuotasPorPeriodoOut)
-def cuotas(desde: str | None = MES, hasta: str | None = MES, db: Session = Depends(get_db),
+def cuotas(desde: date, hasta: date, agrupar: str = AGRUPAR, db: Session = Depends(get_db),
            _: Usuario = Depends(finanzas)):
-    return svc.cuotas_por_periodo(db, desde, hasta)
+    return svc.cuotas_por_periodo(db, desde, hasta, agrupar)
 
 
 @router.get("/liquidaciones", response_model=HistoricoLiquidacionesOut)
-def liquidaciones(desde: str | None = MES, hasta: str | None = MES, db: Session = Depends(get_db),
-                  _: Usuario = Depends(finanzas)):
+def liquidaciones(desde: date, hasta: date, db: Session = Depends(get_db), _: Usuario = Depends(finanzas)):
+    """Liquidaciones cerradas cuyo día de cierre cae entre las dos fechas."""
     return svc.historico_liquidaciones(db, desde, hasta)
 
 
@@ -70,6 +71,6 @@ def egresos(desde: date, hasta: date, concepto: ConceptoEgreso | None = None, in
 
 
 @router.get("/ingresos", response_model=IngresosOut)
-def ingresos(desde: str | None = MES, hasta: str | None = MES, db: Session = Depends(get_db),
+def ingresos(desde: date, hasta: date, agrupar: str = AGRUPAR, db: Session = Depends(get_db),
              _: Usuario = Depends(finanzas)):
-    return svc.ingresos_por_periodo(db, desde, hasta)
+    return svc.ingresos_por_periodo(db, desde, hasta, agrupar)

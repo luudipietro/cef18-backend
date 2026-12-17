@@ -179,32 +179,59 @@ def test_periodos_de_cierre(client, h_pagos, dos_periodos):
         (PERIODO, (cierre + timedelta(days=1)).isoformat(), HOY.isoformat(), "EN_CURSO")
 
 
-def test_cuotas_cobradas_por_periodo(client, h_pagos, dos_periodos):
-    r = get(client, h_pagos, "/reportes/cuotas")
+def rango_amplio(cierre: date) -> dict:
+    return {"desde": (cierre - timedelta(days=60)).isoformat(), "hasta": HOY.isoformat()}
+
+
+def test_cuotas_cobradas_por_periodo_de_cierre(client, h_pagos, dos_periodos):
+    r = get(client, h_pagos, "/reportes/cuotas", **rango_amplio(dos_periodos))
+    anterior, actual = r["periodos"]
     assert [p["clave"] for p in r["periodos"]] == [f"{dos_periodos:%Y-%m}", PERIODO]
+    # El primer período se estira hasta el «desde» elegido: no queda afuera ningún cobro del rango
+    assert (anterior["desde"], anterior["hasta"], actual["hasta"]) == \
+        ((dos_periodos - timedelta(days=60)).isoformat(), dos_periodos.isoformat(), HOY.isoformat())
     assert r["filas"] == [{"categoria": "Cat. 2014", "valores": [{"cantidad": 1, "importe": 45000},
                                                                  {"cantidad": 1, "importe": 45000}]}]
-    # Un solo período
-    solo = get(client, h_pagos, "/reportes/cuotas", desde=PERIODO, hasta=PERIODO)
+    # Solo el período en curso
+    solo = get(client, h_pagos, "/reportes/cuotas", desde=(dos_periodos + timedelta(days=1)).isoformat(),
+               hasta=HOY.isoformat())
     assert solo["filas"][0]["valores"] == [{"cantidad": 1, "importe": 45000}]
 
 
+def test_cuotas_por_mes_o_todo_el_rango(client, h_pagos, dos_periodos):
+    por_mes = get(client, h_pagos, "/reportes/cuotas", agrupar="mes", **rango_amplio(dos_periodos))
+    claves = [p["clave"] for p in por_mes["periodos"]]
+    assert claves[-1] == PERIODO and por_mes["periodos"][0]["desde"] == rango_amplio(dos_periodos)["desde"]
+    cantidades = dict(zip(claves, (v["cantidad"] for v in por_mes["filas"][0]["valores"])))
+    assert cantidades[f"{dos_periodos:%Y-%m}"] == 1 and cantidades[PERIODO] == 1 and sum(cantidades.values()) == 2
+    total = get(client, h_pagos, "/reportes/cuotas", agrupar="total", **rango_amplio(dos_periodos))
+    assert total["filas"][0]["valores"] == [{"cantidad": 2, "importe": 90000}]
+    r = client.get("/reportes/cuotas", params={"agrupar": "semana", **rango_amplio(dos_periodos)}, headers=h_pagos)
+    assert r.status_code == 422
+
+
 def test_ingresos_por_periodo_y_forma_de_pago(client, h_pagos, dos_periodos):
-    r = get(client, h_pagos, "/reportes/ingresos")
+    r = get(client, h_pagos, "/reportes/ingresos", **rango_amplio(dos_periodos))
     assert r["metodos"] == ["Efectivo", "Transferencia"]
     anterior, actual = r["filas"]
     assert (anterior["cuotas"], anterior["seguros"], anterior["metodos"], anterior["total"]) == \
         (45000, 0, [45000, 0], 45000)
     assert (actual["cuotas"], actual["seguros"], actual["metodos"], actual["total"]) == \
         (45000, 100000, [95000, 50000], 145000)
+    [todo] = get(client, h_pagos, "/reportes/ingresos", agrupar="total", **rango_amplio(dos_periodos))["filas"]
+    assert (todo["cuotas"], todo["seguros"], todo["total"]) == (90000, 100000, 190000)
 
 
-def test_historico_de_liquidaciones(client, h_pagos, dos_periodos):
-    r = get(client, h_pagos, "/reportes/liquidaciones")
+def test_historico_de_liquidaciones_por_dia_de_cierre(client, h_pagos, dos_periodos):
+    r = get(client, h_pagos, "/reportes/liquidaciones", **rango_amplio(dos_periodos))
     [liq] = r["liquidaciones"]
     assert (liq["clave"], liq["total"], liq["adelantos"], liq["neto"]) == (f"{dos_periodos:%Y-%m}", 5000, 2000, 3000)
     assert r["filas"] == [{"categoria": "Cat. 2014", "valores": [{"cantidad": 1, "importe": 5000}]}]
-    assert get(client, h_pagos, "/reportes/liquidaciones", desde=PERIODO)["liquidaciones"] == []
+    # Con el «desde» después del día de cierre ya no entra; con el «hasta» justo en el día de cierre, sí
+    despues = {"desde": (dos_periodos + timedelta(days=1)).isoformat(), "hasta": HOY.isoformat()}
+    assert get(client, h_pagos, "/reportes/liquidaciones", **despues)["liquidaciones"] == []
+    justo = {"desde": dos_periodos.isoformat(), "hasta": dos_periodos.isoformat()}
+    assert len(get(client, h_pagos, "/reportes/liquidaciones", **justo)["liquidaciones"]) == 1
 
 
 # ---------------------------------------------------------------- caja
@@ -248,8 +275,8 @@ def test_resumen_de_caja_y_egresos(client, h_secretario, h_pagos):
 def test_permisos_de_reportes(client, h_secretario, h_pagos, h_admin):
     rango = {"desde": HOY.isoformat(), "hasta": HOY.isoformat()}
     de_socios = [("/reportes/seguros", rango), ("/reportes/deudores", {}), ("/reportes/planilla-categorias", {})]
-    de_plata = [("/reportes/periodos", {}), ("/reportes/cuotas", {}), ("/reportes/ingresos", {}),
-                ("/reportes/liquidaciones", {}), ("/reportes/caja", rango), ("/reportes/egresos", rango)]
+    de_plata = [("/reportes/periodos", {}), ("/reportes/cuotas", rango), ("/reportes/ingresos", rango),
+                ("/reportes/liquidaciones", rango), ("/reportes/caja", rango), ("/reportes/egresos", rango)]
     for url, params in de_socios:
         for h in (h_secretario, h_pagos, h_admin):
             assert client.get(url, params=params, headers=h).status_code == 200, url

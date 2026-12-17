@@ -83,14 +83,44 @@ def periodos_de_cierre(db: Session) -> list[Periodo]:
     return salida
 
 
-def _elegir_periodos(db: Session, desde: str | None, hasta: str | None, cantidad: int = 6) -> list[Periodo]:
-    """Los períodos entre dos claves «AAAA-MM» (inclusive). Sin claves: los últimos `cantidad`."""
-    todos = periodos_de_cierre(db)
-    if not desde and not hasta:
-        return todos[-cantidad:]
-    elegidos = [p for p in todos if (not desde or p.clave >= desde) and (not hasta or p.clave <= hasta)]
+AGRUPACIONES = ("cierre", "mes", "total")
+MAX_DIAS_PERIODOS = 1100   # hasta unos tres años en los cuadros por período
+
+
+def _fin_de_mes(d: date) -> date:
+    return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def periodos_en_rango(db: Session, desde: date, hasta: date, agrupar: str = "cierre") -> list[Periodo]:
+    """Columnas de los cuadros por período entre dos fechas, recortadas al rango elegido.
+
+    - cierre: los períodos de cierre que tocan el rango (el primero y el último se estiran hasta los bordes, así
+      no queda afuera ningún cobro del rango);
+    - mes: meses calendario;
+    - total: una sola columna con todo el rango.
+    """
+    if desde > hasta:
+        raise ReglaNegocioError("La fecha «desde» no puede ser posterior a la fecha «hasta»")
+    if (hasta - desde).days > MAX_DIAS_PERIODOS:
+        raise ReglaNegocioError("Elegí un rango de hasta tres años")
+    if agrupar not in AGRUPACIONES:
+        raise ReglaNegocioError("Agrupación inválida")
+    if agrupar == "total":
+        return [Periodo("total", desde, hasta, "RANGO", None)]
+    if agrupar == "mes":
+        salida, d = [], desde
+        while d <= hasta:
+            fin = min(_fin_de_mes(d), hasta)
+            salida.append(Periodo(f"{d:%Y-%m}", d, fin, "MES", None))
+            d = fin + timedelta(days=1)
+        return salida
+    elegidos = [Periodo(p.clave, max(p.desde, desde), min(p.hasta, hasta), p.estado, p.liquidacion_id)
+                for p in periodos_de_cierre(db) if p.desde <= hasta and p.hasta >= desde]
     if not elegidos:
-        raise ReglaNegocioError("No hay períodos de cierre en ese rango")
+        # Rango anterior al primer período o posterior a hoy: una sola columna
+        return [Periodo("total", desde, hasta, "RANGO", None)]
+    elegidos[0].desde = desde
+    elegidos[-1].hasta = hasta
     return elegidos
 
 
@@ -190,12 +220,12 @@ def deudores(db: Session, categoria_id: int | None = None, minimo_cuotas: int = 
 
 # ---------------------------------------------------------------- 3. cuotas cobradas por período
 
-def cuotas_por_periodo(db: Session, desde: str | None = None, hasta: str | None = None) -> dict:
+def cuotas_por_periodo(db: Session, desde: date, hasta: date, agrupar: str = "cierre") -> dict:
     """Cuotas cobradas por categoría (la actual del socio) en cada período de cierre: cantidad e importe.
 
     Una cuota pagada en partes dentro del mismo período cuenta una vez; el importe es lo cobrado (con descuentos).
     """
-    periodos = _elegir_periodos(db, desde, hasta)
+    periodos = periodos_en_rango(db, desde, hasta, agrupar)
     dia = _dia(Cobro.fecha_hora)
     filas = db.execute(
         select(Socio.categoria_id, CobroCargo.cargo_id, dia, CobroCargo.monto_cobrado)
@@ -240,17 +270,14 @@ def planilla_categorias(db: Session, categoria_id: int | None = None, anio: int 
 
 # ---------------------------------------------------------------- 5. histórico de liquidaciones
 
-def historico_liquidaciones(db: Session, desde: str | None = None, hasta: str | None = None) -> dict:
-    """Liquidaciones CERRADAS entre dos meses: lo liquidado por categoría en cada una, los adelantos descontados y
-    el neto pagado."""
-    q = select(Liquidacion).where(Liquidacion.estado == EstadoLiquidacion.CERRADA)
-    if desde:
-        q = q.where(Liquidacion.periodo >= date(int(desde[:4]), int(desde[5:7]), 1))
-    if hasta:
-        q = q.where(Liquidacion.periodo <= date(int(hasta[:4]), int(hasta[5:7]), 1))
-    liqs = db.scalars(q.order_by(Liquidacion.periodo)).unique().all()
-    if not desde and not hasta:
-        liqs = liqs[-6:]
+def historico_liquidaciones(db: Session, desde: date, hasta: date) -> dict:
+    """Liquidaciones CERRADAS cuyo día de cierre cae entre dos fechas: lo liquidado por categoría en cada una, los
+    adelantos descontados y el neto pagado."""
+    if desde > hasta:
+        raise ReglaNegocioError("La fecha «desde» no puede ser posterior a la fecha «hasta»")
+    liqs = db.scalars(select(Liquidacion).where(Liquidacion.estado == EstadoLiquidacion.CERRADA,
+                                                Liquidacion.fecha_hasta >= desde, Liquidacion.fecha_hasta <= hasta)
+                      .order_by(Liquidacion.fecha_hasta)).unique().all()
     valores: dict[int, list[dict]] = {}
     nombres: dict[int, tuple] = {}
     resumen = []
@@ -331,12 +358,12 @@ def egresos(db: Session, desde: date, hasta: date, concepto: ConceptoEgreso | No
 
 # ---------------------------------------------------------------- 8. ingresos por forma de pago
 
-def ingresos_por_periodo(db: Session, desde: str | None = None, hasta: str | None = None) -> dict:
+def ingresos_por_periodo(db: Session, desde: date, hasta: date, agrupar: str = "cierre") -> dict:
     """Por período de cierre: lo cobrado en cuotas y en seguros, y lo mismo según la forma de pago.
 
     Son dos cortes del mismo total (un cobro puede pagarse con varios medios y cancelar cuotas y seguros a la vez).
     """
-    periodos = _elegir_periodos(db, desde, hasta)
+    periodos = periodos_en_rango(db, desde, hasta, agrupar)
     dia = _dia(Cobro.fecha_hora)
     rango = (Cobro.estado == EstadoCobro.VIGENTE, dia >= periodos[0].desde, dia <= periodos[-1].hasta)
     lineas = db.execute(select(dia, Producto.tipo, func.sum(CobroCargo.monto_cobrado))
