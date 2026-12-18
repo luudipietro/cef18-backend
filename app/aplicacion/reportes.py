@@ -272,7 +272,7 @@ def planilla_categorias(db: Session, categoria_id: int | None = None, anio: int 
 
 def historico_liquidaciones(db: Session, desde: date, hasta: date) -> dict:
     """Liquidaciones CERRADAS cuyo día de cierre cae entre dos fechas: lo liquidado por categoría en cada una, los
-    adelantos descontados y el neto pagado."""
+    adelantos descontados (en total y por profesor) y el neto pagado."""
     if desde > hasta:
         raise ReglaNegocioError("La fecha «desde» no puede ser posterior a la fecha «hasta»")
     liqs = db.scalars(select(Liquidacion).where(Liquidacion.estado == EstadoLiquidacion.CERRADA,
@@ -280,6 +280,7 @@ def historico_liquidaciones(db: Session, desde: date, hasta: date) -> dict:
                       .order_by(Liquidacion.fecha_hasta)).unique().all()
     valores: dict[int, list[dict]] = {}
     nombres: dict[int, tuple] = {}
+    por_profesor: dict[str, list[dict]] = {}
     resumen = []
     for i, liq in enumerate(liqs):
         for d in liq.detalles:
@@ -287,13 +288,22 @@ def historico_liquidaciones(db: Session, desde: date, hasta: date) -> dict:
             v = valores.setdefault(d.categoria_id, [{"cantidad": 0, "importe": CERO} for _ in liqs])[i]
             v["cantidad"] += d.cantidad_cuotas
             v["importe"] += d.importe
-        adelantos = sum((a.monto for a in svc_caja.adelantos_descontados(db, liq.id)), CERO)
+        descontados = svc_caja.adelantos_descontados(db, liq.id)
+        for a in descontados:
+            nombre = a.profesor.persona.nombre_completo if a.profesor else "Sin profesor"
+            v = por_profesor.setdefault(nombre, [{"cantidad": 0, "importe": CERO} for _ in liqs])[i]
+            v["cantidad"] += 1
+            v["importe"] += a.monto
+        adelantos = sum((a.monto for a in descontados), CERO)
         resumen.append({"id": liq.id, "clave": f"{liq.periodo:%Y-%m}", "desde": liq.fecha_desde,
                         "hasta": liq.fecha_hasta, "total": liq.total, "adelantos": adelantos,
                         "neto": liq.total - adelantos})
     return {"liquidaciones": resumen,
             "filas": [{"categoria": nombres[cid][1], "valores": valores[cid]}
-                      for cid in sorted(valores, key=lambda c: nombres[c])]}
+                      for cid in sorted(valores, key=lambda c: nombres[c])],
+            # Adelantos descontados a cada profesor en cada liquidación (cantidad e importe)
+            "adelantos": [{"profesor": nombre, "valores": por_profesor[nombre]}
+                          for nombre in sorted(por_profesor, key=lambda n: svc_socios._sin_tildes(n.lower()))]}
 
 
 # ---------------------------------------------------------------- 6. resumen de caja

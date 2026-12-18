@@ -227,6 +227,10 @@ def test_historico_de_liquidaciones_por_dia_de_cierre(client, h_pagos, dos_perio
     [liq] = r["liquidaciones"]
     assert (liq["clave"], liq["total"], liq["adelantos"], liq["neto"]) == (f"{dos_periodos:%Y-%m}", 5000, 2000, 3000)
     assert r["filas"] == [{"categoria": "Cat. 2014", "valores": [{"cantidad": 1, "importe": 5000}]}]
+    # Los adelantos descontados, por profesor
+    [adelanto] = r["adelantos"]
+    assert adelanto["profesor"] == "GÓMEZ, Raúl"
+    assert adelanto["valores"] == [{"cantidad": 1, "importe": 2000}]
     # Con el «desde» después del día de cierre ya no entra; con el «hasta» justo en el día de cierre, sí
     despues = {"desde": (dos_periodos + timedelta(days=1)).isoformat(), "hasta": HOY.isoformat()}
     assert get(client, h_pagos, "/reportes/liquidaciones", **despues)["liquidaciones"] == []

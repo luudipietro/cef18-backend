@@ -88,9 +88,15 @@ class LiquidacionHistorica(BaseModel):
     neto: Dinero
 
 
+class AdelantosProfesor(BaseModel):
+    profesor: str
+    valores: list[Valor]          # una por liquidación, en el mismo orden
+
+
 class HistoricoLiquidacionesOut(BaseModel):
     liquidaciones: list[LiquidacionHistorica]
     filas: list[FilaCategoria]
+    adelantos: list[AdelantosProfesor]
 
 
 class DiaCaja(BaseModel):
