@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.main import app
 from app.dominio import Arancel, Base, Categoria, MetodoPago, Persona, Producto, Rol, TipoProducto, Usuario
+from app.infraestructura import limite_login
 from app.infraestructura.config import get_settings
 from app.infraestructura.db import get_db
 from app.infraestructura.seguridad import hash_password
@@ -28,6 +29,13 @@ def esquema():
     Base.metadata.create_all(engine)
     yield
     Base.metadata.drop_all(engine)
+
+
+@pytest.fixture(autouse=True)
+def sin_intentos_fallidos():
+    limite_login.reiniciar()
+    yield
+    limite_login.reiniciar()
 
 
 @pytest.fixture
