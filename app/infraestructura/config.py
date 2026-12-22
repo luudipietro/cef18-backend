@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     jwt_algoritmo: str = "HS256"
     jwt_expira_minutos: int = 480
     cors_origins: str = "http://localhost:5173"
+    # Ingreso: tras LOGIN_MAX_INTENTOS fallos en LOGIN_VENTANA_MINUTOS, ese usuario queda bloqueado un rato.
+    login_max_intentos: int = 5
+    login_ventana_minutos: int = 15
+    # Documentación interactiva de la API (/docs, /redoc, /openapi.json). En producción va en false.
+    api_docs: bool = True
     # RN-11 (confirmada por el club): no cobrar la cuota sin el seguro pagado (basta la 1ª cuota).
     seguro_antes_que_cuota: bool = True
     # RN-20: las cuotas sociales se cobran en orden (no se cobra noviembre con octubre sin pagar ni anular).

@@ -8,9 +8,11 @@ from app.api.controladores import (auth, caja, cargos, catalogos, cobros, liquid
 from app.infraestructura.config import get_settings
 from app.dominio.errores import ReglaNegocioError
 
+_docs = get_settings().api_docs  # en producción, sin documentación pública de la API
 app = FastAPI(title="CEF 18 · Sistema de Gestión",
               description="API de cobros, pago a profesores y caja diaria del Club Educador de Fútbol 18.",
-              version="0.1.0")
+              version="0.1.0", docs_url="/docs" if _docs else None, redoc_url="/redoc" if _docs else None,
+              openapi_url="/openapi.json" if _docs else None)
 
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_lista, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
