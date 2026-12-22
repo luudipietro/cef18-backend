@@ -11,12 +11,14 @@ Qué se toma del Excel:
 - Hoja «Jugador» → socios (categoría y arancel actuales). Los que no tienen ningún pago de cuota ni de seguro
   se cargan dados de baja y sin cargos.
 - Hoja «Pagos», solo CUOTA y SEGURO → un cargo PAGADO por renglón (por el monto pagado) y un cobro por
-  socio y día. Las cuotas y seguros que faltan (desde febrero o el mes de ingreso hasta agosto 2026) quedan
+  socio y día. Las cuotas y seguros que faltan (desde febrero o el mes de ingreso hasta el mes del último pago del
+  Excel) quedan
   PENDIENTES con los montos actuales.
 - Hoja «Salidas de Dinero»: TRANSFERENCIA y TARJETA se cruzan con los pagos (jugador, fecha y monto) y pasan a ser
   el medio de pago; GASTO, ADELANTO (como gasto, con la persona en el detalle) y DEVOLUCION → egresos de caja.
   MOROCHA no se importa. Una caja por día, fondo 0, cerrada sin diferencia.
-- Liquidaciones: una por «Mes de Cierre» (3 a 8 cerradas, 9 en borrador), con los montos por cuota del Excel.
+- Liquidaciones: una por «Mes de Cierre». Cerradas las que tienen hoja Cierre* en el Excel (Marzo, Abril, …); el mes
+  siguiente queda en borrador hasta el último pago. Con los montos por cuota del Excel.
 
 `comparar` contrasta las liquidaciones cerradas con las hojas Cierre* del Excel (cantidad e importe por
 categoría y tipo de cuota). No muestra datos personales.
@@ -47,17 +49,18 @@ from app.infraestructura.db import SessionLocal
 
 D = Decimal
 ANIO = 2026
-ULTIMO_MES = 8                 # el Excel llega al 31/08/2026: las pendientes se generan hasta agosto
 PRIMER_MES = 2                 # la temporada empieza en febrero
-FIN_EXCEL = date(ANIO, 8, 31)
 OBS = "Importado del Excel"
 ARANCELES = {"COMPLETA": "Completa", "HERMANO": "2 Hermanos", "3 HERMANOS": "3 Hermanos",
              "MEDIA BECA": "Media Beca", "BECA": "Beca"}
-# Lo que el Excel le paga a los profesores por cada cuota (hojas Cierre*, columna MONTO)
+# Lo que el Excel le paga a los profesores por cada cuota hasta agosto (hojas Cierre*, columna MONTO). Desde
+# septiembre cada hoja trae el suyo (el monto anterior × cuota actual / cuota anterior): se lee de la hoja.
 MONTO_PROFESOR = {"Completa": D("9230"), "2 Hermanos": D("5460"), "3 Hermanos": D("4550"),
                   "Media Beca": D("4266.56"), "Beca": D(0)}
 SEGURO_DETALLE = {"PagoUnico": "pago único", "1Cuota": "cuota 1/2", "2Cuota": "cuota 2/2"}
-HOJAS_CIERRE = ["cierreMarzo", "CierreAbril", "CierreMayo", "CierreJunio", "CierreJulio", "CierreAgosto"]
+# Hojas de cierre del Excel: «cierreMarzo», «CierreAbril», …, «CierreSeptiembre», «CierreNov» (no «Cierres»)
+MESES_HOJA = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8, "sep": 9, "oct": 10,
+              "nov": 11, "dic": 12}
 TABLAS = ["cobro_cambio_fecha", "cobro_metodo_pago", "cobro_cargo", "movimiento_caja", "cobro", "cargo",
           "liquidacion_detalle", "liquidacion", "caja", "profesor_categoria", "profesor", "socio"]
 
@@ -158,6 +161,9 @@ class DatosExcel:
     pagos: list[Pago]
     salidas: list[Salida]
     avisos: list[str]
+    fin: date                   # último día con pagos o salidas de dinero
+    cierres: dict[int, str]     # mes → hoja Cierre* del Excel (liquidaciones que el club ya cerró)
+    montos_profesor: dict[int, dict[str, Decimal]]  # mes → arancel → monto por cuota según su hoja Cierre*
 
 
 def _filas(wb, hoja: str):
@@ -237,7 +243,33 @@ def leer_excel(ruta: str) -> DatosExcel:
                               persona=str(r[3] or "").strip(), detalle=" ".join(str(r[4] or "").split())))
 
     _cruzar_transferencias(jugadores, pagos, ajenos, salidas, avisos)
-    return DatosExcel(jugadores, pagos, salidas, avisos)
+    fechas = [p.fecha for p in pagos if p.fecha] + [s.fecha for s in salidas]
+    cierres = hojas_cierre(wb.sheetnames)
+    return DatosExcel(jugadores, pagos, salidas, avisos, fin=max(fechas), cierres=cierres,
+                      montos_profesor={m: _montos_de_hoja(wb, h) for m, h in cierres.items()})
+
+
+ETIQUETAS_CIERRE = {"COMPLETA": "Completa", "HERMANOS": "2 Hermanos", "3HERMANOS": "3 Hermanos",
+                    "MEDIA BECA": "Media Beca"}
+
+
+def _montos_de_hoja(wb, hoja: str) -> dict[str, Decimal]:
+    """Columna MONTO del primer bloque (COMPLETA, HERMANOS, 3HERMANOS, MEDIA BECA) de una hoja Cierre*."""
+    montos: dict[str, Decimal] = {}
+    for r in wb[hoja].iter_rows(min_row=1, max_row=12, max_col=2, values_only=True):
+        nombre = ETIQUETAS_CIERRE.get(str(r[0] or "").strip().upper())
+        if nombre and nombre not in montos and isinstance(r[1], (int, float)) and r[1] > 0:
+            montos[nombre] = D(str(round(r[1], 2)))
+    return montos
+
+
+def hojas_cierre(hojas: list[str]) -> dict[int, str]:
+    salida = {}
+    for h in hojas:
+        m = re.fullmatch(r"cierre([a-záéíóú]+)", h.strip(), re.I)
+        if m and m.group(1)[:3].lower() in MESES_HOJA:
+            salida[MESES_HOJA[m.group(1)[:3].lower()]] = h
+    return dict(sorted(salida.items()))
 
 
 RX_TRANSF = re.compile(r"jug:\s*(.*?)\s*cat:\s*\S*\s*envia:.*?Fecha:\s*(\d+)/(\d+)/(\d+)", re.I)
@@ -361,7 +393,7 @@ def importar(db: Session, datos: DatosExcel) -> dict:
     avisos = list(datos.avisos)
     cont = Counter()
     cargo_de_pago: dict[int, Cargo] = {}
-    orden = sorted(datos.jugadores.values(), key=lambda j: (j.fecha_ingreso or FIN_EXCEL, j.apellido, j.nombre))
+    orden = sorted(datos.jugadores.values(), key=lambda j: (j.fecha_ingreso or datos.fin, j.apellido, j.nombre))
     for numero, j in enumerate(orden, start=1):
         persona = personas_usuarios.get(j.dni)
         if persona is None:
@@ -389,18 +421,18 @@ def importar(db: Session, datos: DatosExcel) -> dict:
         socio = Socio(id=persona.id, numero_socio=numero, fecha_ingreso=ingreso, categoria_id=categoria.id,
                       arancel_id=arancel.id,
                       modalidad_seguro=ModalidadSeguro.CUOTAS if en_cuotas else ModalidadSeguro.UNICO,
-                      adulto_telefono=j.tel_adulto, activo=activo, fecha_baja=None if activo else FIN_EXCEL)
+                      adulto_telefono=j.tel_adulto, activo=activo, fecha_baja=None if activo else datos.fin)
         db.add(socio)
         db.flush()  # el cargo no tiene relación ORM con el socio: hay que insertarlo antes
         cont["socios activos" if activo else "socios dados de baja"] += 1
         if not activo:
             continue
 
-        # Cuotas: pagadas (por lo que se pagó) + pendientes hasta agosto con el monto actual
+        # Cuotas: pagadas (por lo que se pagó) + pendientes hasta el mes del último pago, con el monto actual
         por_mes, av = _cuotas_del_socio(j)
         avisos += av
         inicio = max(date(ANIO, PRIMER_MES, 1), date(ingreso.year, ingreso.month, 1))
-        meses = {int(p[5:]) for p in periodos_entre(inicio, date(ANIO, ULTIMO_MES, 1))} | set(por_mes)
+        meses = {int(p[5:]) for p in periodos_entre(inicio, date(ANIO, datos.fin.month, 1))} | set(por_mes)
         for mes in sorted(meses):
             periodo = f"{ANIO}-{mes:02d}"
             pago = por_mes.get(mes)
@@ -502,10 +534,20 @@ def importar(db: Session, datos: DatosExcel) -> dict:
     # Liquidaciones: el día de cierre de cada «Mes de Cierre» es el último cobro de cuota de ese mes
     hasta: dict[int, date] = {}
     for p in datos.pagos:
-        if p.concepto == "CUOTA" and p.mes_cierre and id(p) in cargo_de_pago:
+        if p.concepto == "CUOTA" and p.mes_cierre and id(p) in cargo_de_pago and p.fecha.year == ANIO:
             hasta[p.mes_cierre] = max(hasta.get(p.mes_cierre, p.fecha), p.fecha)
+    cerrados = [m for m in datos.cierres if m in hasta]
     anterior = None
-    for mes in range(3, ULTIMO_MES + 1):
+    usados = dict(MONTO_PROFESOR)
+
+    def montos_del_mes(mes: int) -> None:
+        usados.update(datos.montos_profesor.get(mes, {}))
+        for nombre, monto in usados.items():
+            aranceles[nombre].monto_profesor = monto
+        db.flush()
+
+    for mes in cerrados:
+        montos_del_mes(mes)
         fin = hasta[mes]
         malos = [p for p in datos.pagos if p.concepto == "CUOTA" and p.mes_cierre == mes and id(p) in cargo_de_pago
                  and (p.fecha > fin or (anterior and p.fecha <= anterior))]
@@ -515,8 +557,13 @@ def importar(db: Session, datos: DatosExcel) -> dict:
         svc_liq.cerrar(db, liq.id, admin)
         anterior = fin
         cont["liquidaciones cerradas"] += 1
-    svc_liq.generar_borrador(db, LiquidacionGenerar(periodo=f"{ANIO}-09", fecha_hasta=date(ANIO, 9, 14)), admin)
-    cont["liquidaciones en borrador"] += 1
+    siguiente = (cerrados[-1] if cerrados else 2) + 1
+    if siguiente <= 12:
+        fin = hasta.get(siguiente, datos.fin)
+        montos_del_mes(siguiente)    # el borrador y los aranceles quedan con los montos del último cierre
+        svc_liq.generar_borrador(db, LiquidacionGenerar(periodo=f"{ANIO}-{siguiente:02d}", fecha_hasta=fin), admin)
+        hasta[siguiente] = fin
+        cont["liquidaciones en borrador"] += 1
     return {"conteos": cont, "avisos": avisos, "cierres": hasta}
 
 
@@ -531,7 +578,7 @@ def cierres_excel(ruta: str) -> dict[int, dict[tuple[int, str], tuple[int, D]]]:
     wv = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     wf = openpyxl.load_workbook(ruta, read_only=True)
     salida: dict[int, dict] = {}
-    for hoja in HOJAS_CIERRE:
+    for hoja in hojas_cierre(wv.sheetnames).values():
         valores = list(wv[hoja].iter_rows(values_only=True))
         formulas = list(wf[hoja].iter_rows(values_only=True))
         for fv, ff in zip(valores, formulas):
@@ -540,7 +587,10 @@ def cierres_excel(ruta: str) -> dict[int, dict[tuple[int, str], tuple[int, D]]]:
                 continue
             mes = re.search(r"Mes de Cierre\]\.&\[(\d+|\"&I1&\")\]", f).group(1)
             mes = int(valores[0][8] if not mes.isdigit() else mes)
-            cat = int(re.search(r"Categoria\]\.&\[(\d+)\]", f).group(1))
+            m_cat = re.search(r"Categoria\]\.&\[(\d+)\]", f)
+            if m_cat is None:   # totales por tipo de cuota, sin categoría (CierreNov): no se comparan
+                continue
+            cat = int(m_cat.group(1))
             ar = ARANCELES[re.search(r"Cutoa mensual\]\.&\[([^\]]+)\]", f).group(1)]
             cant = fv[2] if isinstance(fv[2], int) else None
             imp = D(str(round(fv[3], 2))) if isinstance(fv[3], (int, float)) else None
@@ -573,7 +623,8 @@ def comparar(db: Session, ruta: str) -> int:
         if legible:
             for k in sorted(set(e) | set(s)):
                 ve, vs = e.get(k, (0, D(0))), s.get(k, (0, D(0), D(0)))
-                if (ve[0] or 0) != vs[0] or (ve[1] or D(0)) != vs[2]:
+                # El Excel no redondea el monto por cuota (11.867,142857…); el sistema, a centavos por cuota
+                if (ve[0] or 0) != vs[0] or abs((ve[1] or D(0)) - vs[2]) > D("0.01") * max(vs[0], 1):
                     difs.append((k, ve, vs))
         estado = "sin valores en el Excel (#REF!)" if not legible and e else "sin hoja de cierre" if not e else \
             "IGUAL" if not difs else f"{len(difs)} diferencias"
